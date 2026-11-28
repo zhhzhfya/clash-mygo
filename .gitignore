@@ -2,6 +2,10 @@
 /.mygo/
 /.tools/
 /dist/
+/installer-output/
+/staging/
+# 本地一键打包脚本：含本机 ISCC 路径，仅供本地用，CI 走 installer/setup.iss 不需要它
+/build-installer.ps1
 mygo_windows_*.syso
 clash-mygo.exe
 
@@ -9,6 +13,8 @@ clash-mygo.exe
 # 用前导 / 限定仓库根，避免误伤 dist-staging/ 下的干净默认配置
 /runtime/meow/config.yaml
 /runtime/meow/config.yaml.bak
+# 旧版本把订阅档案存在程序目录；现已迁到 %APPDATA%\MeowGo\profiles（用户目录，
+# 天然不在仓库内）。此规则保留，防止旧副本或迁移残留被误提交。
 /runtime/meow/profiles/
 
 # ===== meow 运行时数据库/缓存/日志 =====
