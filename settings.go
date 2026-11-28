@@ -32,7 +32,7 @@ func (a *app) settingsPage(c *ui.Context) {
 						{string(mygo.ThemeDark), tr("settings.theme.dark")},
 						{string(mygo.ThemeSystem), tr("settings.theme.system")},
 					} {
-						if ui.Radio(c, &a.theme, opt.id, opt.label).FontSize(12).Changed() {
+						if ui.Radio(c, &a.theme, opt.id, opt.label).FontSize(13).Changed() {
 							applyTheme(a.theme)
 							savePrefs(a.language, a.autoStart, a.theme)
 						}
@@ -42,7 +42,7 @@ func (a *app) settingsPage(c *ui.Context) {
 			// 语言
 			ui.Row(c).Height(rowHeight).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("settings.language")).Grow(1).FontSize(13)
-				lang := ui.Select(c, &a.language, languageOptions).Width(150).FontSize(12)
+				lang := ui.Select(c, &a.language, languageOptions).Width(150).FontSize(13)
 				// MyGo 视图每帧重建：语言变化后同步全局语言并保存偏好，下一帧即渲染新文案。
 				if lang.Changed() {
 					currentLang = langFromLabel(a.language)
@@ -60,27 +60,27 @@ func (a *app) settingsPage(c *ui.Context) {
 			// 调试工具：快捷键已吞掉，只能从这里打开原生 UI 检查器。
 			ui.Row(c).Height(rowHeight).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("settings.devtools")).Grow(1).FontSize(13)
-				if ui.Button(c, tr("settings.devtools.open")).Clicked() {
+				if ui.Button(c, tr("settings.devtools.open")).FontSize(13).Clicked() {
 					openDevTools()
 				}
 			})
 			// 退出应用：走 App.Quit，退出时的清理（系统代理、托盘）由 OnWillQuit 处理。
 			ui.Row(c).Height(rowHeight).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("settings.quit")).Grow(1).FontSize(13)
-				if ui.Button(c, tr("settings.quit.button")).Clicked() {
+				if ui.Button(c, tr("settings.quit.button")).FontSize(13).Clicked() {
 					mygo.App.Quit()
 				}
 			})
 			// 检查更新：状态文本 + 按钮（检查 / 立即更新）。
 			ui.Row(c).Height(rowHeight).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("settings.update")).Grow(1).FontSize(13)
-				ui.Text(c, a.updateStatus).TextColor(t.TextMuted).FontSize(12)
+				ui.Text(c, a.updateStatus).TextColor(t.TextMuted).FontSize(13)
 				ui.Box(c).Width(8)
 				btnLabel := tr("settings.update.check")
 				if a.updateInfo.Version != "" {
 					btnLabel = trf("settings.update.install")
 				}
-				if ui.Button(c, btnLabel).FontSize(12).Clicked() && !a.updateBusy {
+				if ui.Button(c, btnLabel).FontSize(13).Clicked() && !a.updateBusy {
 					if a.updateInfo.Version != "" {
 						a.beginUpdate()
 					} else {
@@ -91,7 +91,7 @@ func (a *app) settingsPage(c *ui.Context) {
 			// 应用版本：右侧只读显示版本号。
 			ui.Row(c).Height(rowHeight).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("settings.version")).Grow(1).FontSize(13)
-				ui.Text(c, Version).TextColor(t.TextMuted).FontSize(12)
+				ui.Text(c, Version).TextColor(t.TextMuted).FontSize(13)
 			})
 		})
 	})
