@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,10 +25,11 @@ import (
 // 同一个 exe 兼作更新器：主程序下载解压后，用 --__update 参数启动自己的另一个副本，
 // 该副本只做文件替换，不初始化 UI / 不拉起 meow。
 const (
-	updateRepo        = "zhhzhfya/clash-mygo"
-	updateAPIBase     = "https://api.github.com/repos/" + updateRepo
-	updateFlag        = "--__update"
-	updateHTTPTimeout = 90 * time.Second
+	updateRepo    = "zhhzhfya/clash-mygo"
+	updateAPIBase = "https://api.github.com/repos/" + updateRepo
+	updateFlag    = "--__update"
+	// 18MB zip 走代理可能较慢，给足 5 分钟，避免误判为失败。
+	updateHTTPTimeout = 5 * time.Minute
 )
 
 // githubRelease 是 GitHub releases/latest 响应里我们关心的字段。
@@ -110,12 +112,22 @@ func compareVersion(a, b string) int {
 	return 0
 }
 
-// newUpdateClient 构造带超时、可跟随系统代理的 HTTP 客户端。
+// newUpdateClient 构造带超时、可跟随代理的 HTTP 客户端。
 // 用户环境的 github.com 主站握手失败但 api.github.com 可用，故全程走 API 端点。
+// 代理选择：HTTPS_PROXY 环境变量优先，其次 Windows 系统代理（Clash 的"系统代理"开关），
+// 两者都没有才直连。这样从开始菜单双击启动（没有环境变量）也能走用户已开好的 Clash。
 func newUpdateClient() *http.Client {
 	return &http.Client{
 		Timeout: updateHTTPTimeout,
-		// Transport 为 nil 时用 http.DefaultTransport，它读取 HTTPS_PROXY 环境变量。
+		Transport: &http.Transport{
+			Proxy:                 updateProxyFunc,
+			DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          2,
+			IdleConnTimeout:       30 * time.Second,
+			TLSHandshakeTimeout:   30 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		},
 	}
 }
 
