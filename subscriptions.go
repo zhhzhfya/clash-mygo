@@ -1,0 +1,302 @@
+package main
+
+import (
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func (a *app) subscriptionPage(c *ui.Context) {
+	ui.Scroll(c).Fill().Padding(0, 12, 20, 12).Gap(14).Children(func() {
+		card(c, tr("sub.add.title"), func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.TextInput(c, &a.subName).Placeholder(tr("sub.name")).Width(150).FontSize(12)
+				ui.TextInput(c, &a.subURL).Placeholder(tr("sub.url")).Grow(1).FontSize(12)
+				ui.TextInput(c, &a.subInterval).Placeholder(tr("sub.interval")).Width(130).FontSize(12)
+				if ui.PrimaryButton(c, tr("sub.add")).FontSize(12).Clicked() {
+					a.addSubscription()
+				}
+			})
+		})
+
+		card(c, tr("sub.list.title"), func() {
+			// 每张卡片是一份独立配置；本地配置永远排在第一位。
+			ui.Row(c).Wrap().Gap(12).Children(func() {
+				a.profileCard(c, localProfile, profile{Name: localProfile})
+				for _, p := range a.profiles.Profiles {
+					a.profileCard(c, p.Name, p)
+				}
+			})
+		})
+	})
+}
+
+// profileCard 画一份配置档案：点击卡片切换并重启 meow；远程档案可刷新/删除。
+func (a *app) profileCard(c *ui.Context, name string, p profile) {
+	t := c.Theme()
+	active := a.profiles.Active == name || (a.profiles.Active == "" && name == localProfile)
+
+	bg := t.Surface
+	fg := t.Text
+	muted := t.TextMuted
+	tagBg := t.SurfaceHover
+	tagFg := t.TextMuted
+	hoverBg := t.SurfaceHover
+	if active {
+		bg = t.Accent
+		fg = ui.RGB(255, 255, 255)
+		muted = ui.RGB(230, 230, 230)
+		tagBg = ui.RGB(255, 255, 255)
+		tagFg = t.Accent
+		hoverBg = ui.RGB(255, 255, 255)
+	}
+
+	btn := ui.ButtonBase(c).Label(trf("sub.card.label", profileDisplayName(name))).
+		Width(240).Height(100).Padding(12, 12).Radius(10).
+		Background(bg).Cursor(ui.CursorPointer)
+	if active {
+		btn = btn.Border(1, t.Accent)
+	} else {
+		btn = btn.Border(1, t.Border)
+	}
+
+	btn.Children(func() {
+		ui.Column(c).Fill().Gap(8).Children(func() {
+			// 名称 + 使用中标记
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, profileDisplayName(name)).Bold().FontSize(15).SingleLine().Grow(1).TextColor(fg)
+				if active {
+					ui.Text(c, tr("sub.active")).FontSize(11).TextColor(tagFg).Background(tagBg).Radius(4).Padding(0, 4)
+				}
+			})
+
+			// 远程/本地 + 更新时间
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				tag := tr("sub.local")
+				if p.URL != "" {
+					tag = tr("sub.remote")
+				}
+				ui.Text(c, tag).FontSize(11).TextColor(tagFg).Background(tagBg).Radius(4).Padding(0, 4)
+				ui.Text(c, formatRelative(p.LastUpdated)).FontSize(11).TextColor(muted)
+			})
+
+			// 统计 + 操作按钮
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, trf("sub.counts", p.ProxyCount, p.GroupCount, p.RuleCount)).FontSize(11).TextColor(muted)
+				ui.Box(c).Grow(1).Height(1)
+				if p.URL != "" {
+					smallBtn := func(label string, fn func()) {
+						b := ui.ButtonBase(c).Label(label).Cursor(ui.CursorPointer).Padding(2, 6).Radius(4)
+						hovered := b.Hovered()
+						if hovered {
+							b.Background(hoverBg)
+						} else {
+							b.Background(ui.Color{})
+						}
+						// 选中卡片是蓝底：平时白字，hover 出现白底后改蓝字保持可读。
+						textColor := fg
+						if active && hovered {
+							textColor = t.Accent
+						}
+						if b.Children(func() {
+							ui.Text(c, label).FontSize(11).TextColor(textColor)
+						}).Clicked() {
+							fn()
+						}
+					}
+					smallBtn(tr("sub.refresh"), func() { a.refreshSubscription(p.Name) })
+					smallBtn(tr("sub.delete"), func() { a.deleteSubscription(p.Name) })
+				}
+			})
+		})
+	})
+	if btn.Clicked() {
+		a.switchProfile(name, false)
+	}
+}
+
+func formatRelative(sec int64) string {
+	if sec <= 0 {
+		return "-"
+	}
+	d := time.Since(time.Unix(sec, 0))
+	switch {
+	case d < time.Minute:
+		return tr("sub.justNow")
+	case d < time.Hour:
+		return trf("sub.minutesAgo", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return trf("sub.hoursAgo", int(d.Hours()))
+	default:
+		return trf("sub.daysAgo", int(d.Hours()/24))
+	}
+}
+
+// addSubscription 下载订阅内容并保存为独立档案，不会合并进本地配置。
+func (a *app) addSubscription() {
+	name := strings.TrimSpace(a.subName)
+	subURL := strings.TrimSpace(a.subURL)
+	if name == "" || subURL == "" {
+		a.status = tr("sub.nameRequired")
+		return
+	}
+	if name == localProfile || name == tr("sub.local") {
+		a.status = trf("sub.nameExists", name)
+		return
+	}
+	interval, _ := strconv.Atoi(a.subInterval)
+	go func() {
+		p, data, err := downloadProfile(name, subURL, interval)
+		if err != nil {
+			updateUI(func() { a.status = trf("sub.downloadFail", err.Error()) })
+			return
+		}
+		store := loadProfiles()
+		if _, exists := findProfile(store, name); exists {
+			updateUI(func() { a.status = trf("sub.nameExists", name) })
+			return
+		}
+		p.File = profileFileName(name, subURL)
+		if err := saveProfileFile(p, data); err != nil {
+			updateUI(func() { a.status = trf("sub.downloadFail", err.Error()) })
+			return
+		}
+		store.Profiles = append(store.Profiles, p)
+		if err := saveProfiles(store); err != nil {
+			deleteProfileFile(p)
+			updateUI(func() { a.status = trf("sub.downloadFail", err.Error()) })
+			return
+		}
+		updateUI(func() {
+			a.profiles = loadProfiles()
+			a.subName, a.subURL, a.subInterval = "", "", ""
+			a.status = tr("sub.added")
+			a.refresh()
+		})
+	}()
+}
+
+// switchProfile 用指定档案启动 meow。force=true 时即使档案已选中也重启（用于刷新后应用）。
+func (a *app) switchProfile(name string, force bool) {
+	if a.proc == nil {
+		a.status = tr("sub.noProc")
+		return
+	}
+	if !force && a.profiles.Active == name {
+		a.status = tr("sub.alreadyActive")
+		return
+	}
+	configPath, err := configPathFor(a.profiles, name)
+	if err == nil {
+		if _, statErr := os.Stat(configPath); statErr != nil {
+			err = statErr
+		}
+	}
+	if err != nil {
+		a.status = trf("sub.switchFail", err.Error())
+		return
+	}
+	go func() {
+		msg, err := a.proc.switchConfig(meowAddr, configPath)
+		_ = msg
+		updateUI(func() {
+			if err != nil {
+				a.status = trf("sub.switchFail", err.Error())
+				return
+			}
+			store := loadProfiles()
+			store.Active = name
+			if err := saveProfiles(store); err != nil {
+				a.status = trf("sub.switchFail", err.Error())
+				return
+			}
+			a.profiles = loadProfiles()
+			// 换了一份配置，旧节点的测速结果/失败标记不再适用，清掉避免串到新配置。
+			a.measuredDelay = make(map[string]int)
+			a.failedProxies = make(map[string]bool)
+			a.testingProxies = make(map[string]bool)
+			// 让在途的批量测速结果失效，并允许再次点击一键测速。
+			a.batchRun++
+			a.batchTesting = false
+			a.status = trf("sub.switched", profileDisplayName(name))
+			a.refresh()
+		})
+	}()
+}
+
+func (a *app) refreshSubscription(name string) {
+	store := loadProfiles()
+	p, ok := findProfile(store, name)
+	if !ok {
+		a.status = trf("sub.notFound", name)
+		return
+	}
+	go func() {
+		updated, data, err := downloadProfile(p.Name, p.URL, p.Interval)
+		if err != nil {
+			updateUI(func() { a.status = trf("sub.downloadFail", err.Error()) })
+			return
+		}
+		updated.File = p.File
+		if err := saveProfileFile(updated, data); err != nil {
+			updateUI(func() { a.status = trf("sub.downloadFail", err.Error()) })
+			return
+		}
+		for i := range store.Profiles {
+			if store.Profiles[i].Name == name {
+				store.Profiles[i] = updated
+			}
+		}
+		if err := saveProfiles(store); err != nil {
+			updateUI(func() { a.status = tr("sub.saveFail") })
+			return
+		}
+		wasActive := store.Active == name
+		updateUI(func() {
+			a.profiles = loadProfiles()
+			a.status = tr("sub.refreshed")
+			if wasActive {
+				// 当前正在用的档案更新后立刻重启，让新内容生效。
+				a.switchProfile(name, true)
+			} else {
+				a.refresh()
+			}
+		})
+	}()
+}
+
+func (a *app) deleteSubscription(name string) {
+	store := loadProfiles()
+	p, ok := findProfile(store, name)
+	if !ok {
+		a.status = trf("sub.notFound", name)
+		return
+	}
+	wasActive := store.Active == name
+	for i, item := range store.Profiles {
+		if item.Name == name {
+			store.Profiles = append(store.Profiles[:i], store.Profiles[i+1:]...)
+			break
+		}
+	}
+	deleteProfileFile(p)
+	if wasActive {
+		store.Active = localProfile
+	}
+	if err := saveProfiles(store); err != nil {
+		a.status = tr("sub.saveFail")
+		return
+	}
+	updateUI(func() {
+		a.profiles = loadProfiles()
+		a.status = trf("sub.deleted", name)
+		if wasActive {
+			a.switchProfile(localProfile, true)
+		} else {
+			a.refresh()
+		}
+	})
+}

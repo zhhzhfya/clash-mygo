@@ -1,0 +1,4 @@
+#include <windows.h>
+
+// 主线程图标：资源管理器、任务栏、Alt+Tab 使用的程序图标。
+IDI_MAIN_ICON ICON "app.ico"

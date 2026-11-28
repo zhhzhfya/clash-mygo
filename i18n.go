@@ -1,0 +1,217 @@
+package main
+
+import "fmt"
+
+// 语言包：所有用户可见文案按 key 索引，三种语言各一份。
+// 简体中文 / English / 繁體中文 顺序与 languageOptions 一致。
+type langID int
+
+const (
+	langSimplified langID = iota
+	langEnglish
+	langTraditional
+)
+
+var languageOptions = []string{"简体中文", "English", "繁體中文"}
+
+// currentLang 是当前界面语言，语言下拉切换时更新。
+// 各页面的 tr() 都读它，切换后下一帧即渲染新文案。
+var currentLang langID = langSimplified
+
+// langFromLabel 把下拉框显示的文字映射到语言 ID。
+func langFromLabel(label string) langID {
+	switch label {
+	case languageOptions[1]:
+		return langEnglish
+	case languageOptions[2]:
+		return langTraditional
+	default:
+		return langSimplified
+	}
+}
+
+// langLabel 把语言 ID 映射回下拉框文字。
+func langLabel(id langID) string {
+	if int(id) >= 0 && int(id) < len(languageOptions) {
+		return languageOptions[id]
+	}
+	return languageOptions[0]
+}
+
+// 文案表：key -> [简体, English, 繁體]
+var messages = map[string][3]string{
+	// 侧栏 / 路由标题
+	"nav.overview":     {"概览", "Overview", "概覽"},
+	"nav.proxy":        {"代理", "Proxies", "代理"},
+	"nav.subscription": {"订阅", "Subscriptions", "訂閱"},
+	"nav.group":        {"分组", "Groups", "分組"},
+	"nav.rule":         {"规则", "Rules", "規則"},
+	"nav.settings":     {"设置", "Settings", "設定"},
+
+	// 标题栏按钮（同时作无障碍名称）
+	"win.minimize": {"最小化", "Minimize", "最小化"},
+	"win.restore":  {"还原", "Restore", "還原"},
+	"win.maximize": {"最大化", "Maximize", "最大化"},
+	"win.close":    {"关闭", "Close", "關閉"},
+	"win.testAll":  {"一键测速所有代理", "Test all proxies", "一鍵測速所有代理"},
+	"win.theme":    {"切换主题", "Toggle theme", "切換主題"},
+	"win.sortBy":   {"排序", "Sort by", "排序"},
+
+	// 代理页排序方式（标题栏分段控件）
+	"proxy.sort.name":  {"名称", "Name", "名稱"},
+	"proxy.sort.delay": {"延迟", "Latency", "延遲"},
+
+	// 占位页
+	"page.notFound.title": {"未找到页面", "Page Not Found", "找不到頁面"},
+	"page.notFound.desc":  {"当前路径没有对应的页面。", "No page matches the current path.", "目前路徑沒有對應的頁面。"},
+
+	// 概览页
+	"overview.mode":             {"模式", "MODE", "模式"},
+	"overview.mode.rule":        {"规则", "Rule", "規則"},
+	"overview.mode.global":      {"全局", "Global", "全局"},
+	"overview.mode.direct":      {"直连", "Direct", "直連"},
+	"overview.listeners":        {"监听端口", "LISTENERS", "監聽連接"},
+	"overview.socks":            {"SOCKS端口", "SOCKS", "SOCKS 連接"},
+	"overview.http":             {"HTTP端口", "HTTP", "HTTP 連接"},
+	"overview.api":              {"API地址", "API", "API 位址"},
+	"overview.traffic":          {"流量", "TRAFFIC", "流量"},
+	"overview.upload":           {"上传", "Upload", "上傳"},
+	"overview.download":         {"下载", "Download", "下載"},
+	"overview.connections":      {"连接数", "Connections", "連接數"},
+	"overview.modeChanged":      {"模式已切换为 %s", "Mode switched to %s", "模式已切換為 %s"},
+	"overview.systemProxy":      {"启用系统代理", "Enable system proxy", "啟用系統代理"},
+	"overview.systemProxy.on":   {"已启用系统代理", "System proxy enabled", "已啟用系統代理"},
+	"overview.systemProxy.off":  {"已关闭系统代理", "System proxy disabled", "已關閉系統代理"},
+	"overview.systemProxy.fail": {"系统代理设置失败: %s", "Failed to set system proxy: %s", "系統代理設定失敗: %s"},
+
+	// 代理页
+	"proxy.empty":    {"暂无代理组，请先在“订阅”中添加订阅或在“分组”中创建。", "No proxy groups. Add a subscription or create a group first.", "尚無代理群組，請先在「訂閱」中新增訂閱或在「分組」中建立。"},
+	"proxy.current":  {"current: %s", "current: %s", "目前: %s"},
+	"proxy.switched": {"已切换 %s → %s", "Switched %s → %s", "已切換 %s → %s"},
+	"proxy.test":     {"测试", "Test", "測試"},
+	"proxy.testing":  {"测试中", "Testing", "測試中"},
+	"proxy.tested":   {"%s 延迟 %d ms", "%s latency %d ms", "%s 延遲 %d ms"},
+	"proxy.testFail": {"测速失败: %s", "Speed test failed: %s", "測速失敗: %s"},
+	"proxy.timeout":  {"超时", "Timeout", "逾時"},
+	// 批量测速（标题栏第一个按钮）
+	"proxy.batchEmpty":    {"没有可测速的代理节点", "No proxies to test", "沒有可測速的代理節點"},
+	"proxy.batchStart":    {"开始测速 %d 个节点", "Testing %d proxies", "開始測速 %d 個節點"},
+	"proxy.batchProgress": {"测速中 %d/%d", "Testing %d/%d", "測速中 %d/%d"},
+	"proxy.batchDone":     {"测速完成 %d/%d", "Tested %d/%d", "測速完成 %d/%d"},
+
+	// 订阅页：每个订阅是一份独立配置档案
+	"sub.add.title":     {"新增订阅", "ADD SUBSCRIPTION", "新增訂閱"},
+	"sub.name":          {"名称", "Name", "名稱"},
+	"sub.url":           {"订阅地址", "Subscription URL", "訂閱連結"},
+	"sub.interval":      {"间隔（秒）", "Interval (sec)", "間隔（秒）"},
+	"sub.add":           {"添加", "Add", "新增"},
+	"sub.list.title":    {"订阅列表", "SUBSCRIPTIONS", "訂閱列表"},
+	"sub.local":         {"本地配置", "Local", "本地設定"},
+	"sub.remote":        {"远程", "Remote", "遠端"},
+	"sub.active":        {"使用中", "Active", "使用中"},
+	"sub.card.label":    {"使用配置 %s", "Use profile %s", "使用設定 %s"},
+	"sub.counts":        {"节点 %d · 组 %d · 规则 %d", "Nodes %d · Groups %d · Rules %d", "節點 %d · 群組 %d · 規則 %d"},
+	"sub.justNow":       {"刚刚", "Just now", "剛剛"},
+	"sub.minutesAgo":    {"%d 分钟前", "%d min ago", "%d 分鐘前"},
+	"sub.hoursAgo":      {"%d 小时前", "%d hours ago", "%d 小時前"},
+	"sub.daysAgo":       {"%d 天前", "%d days ago", "%d 天前"},
+	"sub.refresh":       {"刷新", "Refresh", "重新整理"},
+	"sub.delete":        {"删除", "Delete", "刪除"},
+	"sub.added":         {"订阅已添加（独立配置，不会合并）", "Subscription added as a separate profile", "訂閱已新增（獨立設定，不會合併）"},
+	"sub.refreshed":     {"订阅已刷新", "Subscription refreshed", "訂閱已重新整理"},
+	"sub.deleted":       {"订阅已删除", "Subscription deleted", "訂閱已刪除"},
+	"sub.nameRequired":  {"请填写名称和订阅地址", "Name and URL are required", "請填寫名稱與訂閱連結"},
+	"sub.nameExists":    {"配置名称已存在: %s", "Profile name already exists: %s", "設定名稱已存在: %s"},
+	"sub.downloadFail":  {"下载订阅失败: %s", "Failed to download subscription: %s", "下載訂閱失敗: %s"},
+	"sub.saveFail":      {"保存配置档案失败", "Failed to save profile", "儲存設定檔失敗"},
+	"sub.notFound":      {"找不到配置档案: %s", "Profile not found: %s", "找不到設定檔: %s"},
+	"sub.noProc":        {"meow 进程尚未初始化", "meow process is not initialized", "meow 處理序尚未初始化"},
+	"sub.alreadyActive": {"该配置正在使用", "This profile is already active", "此設定正在使用"},
+	"sub.switched":      {"已切换配置: %s", "Profile switched: %s", "已切換設定: %s"},
+	"sub.switchFail":    {"切换配置失败: %s", "Failed to switch profile: %s", "切換設定失敗: %s"},
+	"sub.invalid":       {"订阅内容不是有效的 Clash YAML", "Subscription is not valid Clash YAML", "訂閱內容不是有效的 Clash YAML"},
+
+	// 分组页
+	"group.create.title": {"创建分组", "CREATE GROUP", "建立群組"},
+	"group.name":         {"分组名称", "Group name", "群組名稱"},
+	"group.testURL":      {"测试地址（选填）", "Test URL (optional)", "測試連結（選填）"},
+	"group.interval":     {"间隔", "Interval", "間隔"},
+	"group.tolerance":    {"容差", "Tolerance", "容差"},
+	"group.create":       {"创建", "Create", "建立"},
+	"group.members":      {"选择成员节点：", "Select member nodes:", "選擇成員節點："},
+	"group.list.title":   {"代理分组", "PROXY GROUPS", "代理群組"},
+	"group.empty":        {"暂无代理组", "No proxy groups", "尚無代理群組"},
+	"group.memberCount":  {"%d 个成员", "%d members", "%d 個成員"},
+	"group.created":      {"分组已创建: %s", "Group created: %s", "群組已建立: %s"},
+	"group.deleted":      {"分组已删除: %s", "Group deleted: %s", "群組已刪除: %s"},
+
+	// 规则页
+	"rule.add.title":   {"添加规则", "ADD RULE", "新增規則"},
+	"rule.payload":     {"内容（如 google.com）", "Payload (e.g., google.com)", "內容（例如 google.com）"},
+	"rule.add":         {"添加", "Add", "新增"},
+	"rule.list.title":  {"规则 (%d)", "RULES (%d)", "規則 (%d)"},
+	"rule.filter":      {"筛选规则...", "Filter rules...", "篩選規則..."},
+	"rule.empty":       {"没有匹配的规则", "No matching rules", "沒有符合的規則"},
+	"rule.page":        {"第 %d / %d 页（共 %d 条）", "Page %d / %d (%d rules)", "第 %d / %d 頁（共 %d 條）"},
+	"rule.prev":        {"上一页", "Prev", "上一頁"},
+	"rule.next":        {"下一页", "Next", "下一頁"},
+	"rule.col.rule":    {"规则", "RULE", "規則"},
+	"rule.col.actions": {"操作", "ACTIONS", "操作"},
+	"rule.needPayload": {"请填写 Payload", "Please fill in Payload", "請填寫 Payload"},
+	"rule.added":       {"规则已添加", "Rule added", "規則已新增"},
+	"rule.deleted":     {"规则已删除", "Rule deleted", "規則已刪除"},
+	"rule.reordered":   {"规则顺序已更新", "Rule order updated", "規則順序已更新"},
+
+	// 设置页
+	"settings.title":                 {"设置", "Settings", "設定"},
+	"settings.theme":                 {"主题", "Theme", "主題"},
+	"settings.theme.light":           {"浅色", "Light", "淺色"},
+	"settings.theme.dark":            {"深色", "Dark", "深色"},
+	"settings.theme.system":          {"跟随系统", "Follow system", "跟隨系統"},
+	"settings.language":              {"语言", "Language", "語言"},
+	"settings.devtools":              {"调试工具", "Developer Tools", "開發人員工具"},
+	"settings.devtools.open":         {"打开", "Open", "開啟"},
+	"settings.autostart":             {"开机自启", "Start on login", "開機自動啟動"},
+	"settings.autostart.noPath":      {"开机自启设置失败：无法获取程序路径", "Failed to set start on login: cannot resolve executable path", "開機自動啟動設定失敗：無法取得程式路徑"},
+	"settings.autostart.enableFail":  {"开机自启设置失败: %s", "Failed to enable start on login: %s", "開機自動啟動設定失敗: %s"},
+	"settings.autostart.on":          {"已开启开机自启", "Start on login enabled", "已開啟開機自動啟動"},
+	"settings.autostart.disableFail": {"关闭开机自启失败: %s", "Failed to disable start on login: %s", "關閉開機自動啟動失敗: %s"},
+	"settings.autostart.off":         {"已关闭开机自启", "Start on login disabled", "已關閉開機自動啟動"},
+	"settings.quit":                  {"退出应用", "Quit application", "結束應用程式"},
+	"settings.quit.button":           {"退出应用", "Quit", "結束"},
+	"settings.version":               {"应用版本", "Version", "應用程式版本"},
+
+	// 托盘菜单
+	"tray.show":     {"显示 ClashMyGo", "Show ClashMyGo", "顯示 ClashMyGo"},
+	"tray.settings": {"设置...", "Settings...", "設定..."},
+	"tray.quit":     {"退出", "Quit", "結束"},
+
+	// 底部状态栏 / 连接状态
+	"status.connectFail":       {"连接 meow 失败: %s", "Failed to connect to meow: %s", "連線 meow 失敗: %s"},
+	"status.connected":         {"已连接 %s", "Connected to %s", "已連線 %s"},
+	"status.actionFail":        {"操作失败: %s", "Operation failed: %s", "操作失敗: %s"},
+	"status.startFail":         {"启动 meow 失败: %s", "Failed to start meow: %s", "啟動 meow 失敗: %s"},
+	"status.connectedExisting": {"已连接到正在运行的 meow（%s）", "Connected to running meow (%s)", "已連線到執行中的 meow（%s）"},
+	"status.noexe":             {"找不到内置 meow.exe（runtime/meow 目录缺失）", "Bundled meow.exe not found (runtime/meow missing)", "找不到內建 meow.exe（runtime/meow 目錄遺失）"},
+	"status.startExeFail":      {"启动 meow.exe 失败", "Failed to start meow.exe", "啟動 meow.exe 失敗"},
+	"status.startedBundled":    {"已自动启动内置 meow（runtime/meow）", "Started bundled meow (runtime/meow)", "已自動啟動內建 meow（runtime/meow）"},
+	"status.notReady":          {"meow.exe 已启动，但 %s 在 10 秒内未就绪", "meow.exe started, but %s was not ready within 10s", "meow.exe 已啟動，但 %s 在 10 秒內未就緒"},
+	"status.externalProfile":   {"无法接管占用控制器端口的进程，请手动关闭后重试", "Cannot take over the process owning the controller port; close it and retry", "無法接管佔用控制器連接埠的處理序，請手動關閉後重試"},
+}
+
+// tr 取当前语言的文案。缺失 key 时回退到 key 本身，便于发现遗漏。
+func tr(key string) string {
+	row, ok := messages[key]
+	if !ok {
+		return key
+	}
+	if int(currentLang) < 0 || int(currentLang) >= len(row) {
+		return row[0]
+	}
+	return row[currentLang]
+}
+
+// trf 取文案并格式化，用于带参数的文案。
+func trf(key string, args ...any) string {
+	return fmt.Sprintf(tr(key), args...)
+}

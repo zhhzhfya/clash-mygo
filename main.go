@@ -1,0 +1,576 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+const (
+	meowBaseURL = "http://127.0.0.1:9090"
+	meowAddr    = "127.0.0.1:9090"
+)
+
+// 随便挑的 Lucide 风格图标，只用于示意，可随时替换成自己的 SVG。
+func svgIcon(s string) *ui.SVG { return ui.MustParseSVG([]byte(s)) }
+
+var (
+	iconOverview = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>`)
+	iconProxy    = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M6 8v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8M12 12v4"/></svg>`)
+	iconSub      = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg>`)
+	iconGroup    = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`)
+	iconRule     = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M4 18h16"/><circle cx="17" cy="12" r="2"/></svg>`)
+	iconSetting  = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>`)
+	// 窗口控制按钮图标（Lucide 风格）。
+	iconMinimize = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg>`)
+	iconMaximize = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>`)
+	iconRestore  = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="13" height="13" rx="1"/><path d="M8 7V4h12v12h-3"/></svg>`)
+	iconClose    = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>`)
+	// 标题栏圆形按钮图标。
+	iconRefresh = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/></svg>`)
+	iconSun     = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`)
+
+	// 左侧标题栏应用图标：从内嵌 icon.png 解码一次，避免每帧重复解码。
+	appIconSource, _ = ui.DecodeImage(appIconBytes(48))
+)
+
+type app struct {
+	router       *ui.Router
+	sidebarWidth float32
+	client       *meowClient
+	proc         *meowProcess
+
+	secret  string
+	status  string
+	memText string // 左侧栏底部显示的内存占用，如 "356.9 MB"
+
+	cfg       meowConfig
+	connCount int
+	traffic   trafficData
+	groups    []proxyGroup
+	proxies   map[string]proxyInfo
+	profiles  profileStore // 独立配置档案（本地配置 + 各订阅）
+	rules     []meowRule
+
+	// 表单状态
+	subName, subURL, subInterval string
+	groupName, groupType         string
+	groupURL, groupInterval      string
+	groupTolerance               string
+	proxyNames                   []string
+	proxyChecked                 []bool
+	testingProxies               map[string]bool // 正在测速的节点集合，支持多个节点并发测速
+	failedProxies                map[string]bool // 测速失败（超时/不可达）的节点，显示"超时"而不是变回"测试"
+	measuredDelay                map[string]int  // 本地测得的延迟缓存：meow 切换节点后会清零 delay，用它保住测速结果
+	batchTesting                 bool            // 标题栏按钮触发的批量测速是否进行中，防止重复点击
+	batchDone, batchTotal        int             // 批量测速进度
+	batchRun                     uint64          // 批量测速代际：切换配置后旧任务的结果直接丢弃
+	proxySort                    int             // 代理页排序：0=按名称（默认），1=按延迟
+	ruleType, rulePayload        string
+	ruleTarget, ruleFilter       string
+	rulePageIndex                int // 规则分页，从 0 开始
+
+	// 规则页缓存：MyGo 每帧重建 UI，1 万条规则不能每帧重新过滤/排序。
+	rulesVersion    uint64
+	filteredRules   []meowRule
+	filterApplied   string
+	filterVersion   uint64
+	ruleTargetsList []string
+	targetsVersion  uint64
+
+	maximized bool // 窗口最大化状态（自绘标题栏图标用）
+
+	// 设置页
+	language         string // 界面语言
+	autoStart        bool   // 开机自启
+	systemProxy      bool   // 系统代理开关（概览页）
+	systemProxyOwned bool   // 系统代理是否由 MeowGo 开启（退出时只关自己开过的）
+	theme            string // 外观主题：light / dark / system
+}
+
+func mainWindow() *mygo.Window {
+	ws := mygo.Windows()
+	if len(ws) == 0 {
+		return nil
+	}
+	return ws[0]
+}
+
+func (a *app) minimize() {
+	if w := mainWindow(); w != nil {
+		w.Minimize()
+	}
+}
+
+func (a *app) maximize() {
+	if w := mainWindow(); w != nil {
+		w.Maximize()
+	}
+}
+
+func (a *app) restore() {
+	if w := mainWindow(); w != nil {
+		w.Unmaximize()
+	}
+}
+
+func (a *app) toggleMaximize() {
+	if a.maximized {
+		a.restore()
+	} else {
+		a.maximize()
+	}
+}
+
+func (a *app) closeWindow() {
+	if w := mainWindow(); w != nil {
+		// 关闭按钮隐藏到托盘，进程继续运行，可由托盘菜单重新显示。
+		w.Hide()
+	}
+}
+
+func (a *app) windowMaximized() bool {
+	if w := mainWindow(); w != nil {
+		return w.IsMaximized()
+	}
+	return a.maximized
+}
+
+// updateUI 把状态修改切回主线程执行。
+func updateUI(fn func()) {
+	for _, w := range mygo.Windows() {
+		w.Update(fn)
+	}
+}
+
+// refresh 从 meow 拉取全部数据，再在主线程更新界面。
+func (a *app) refresh() {
+	c := a.client
+	go func() {
+		var cfg meowConfig
+		var connCount int
+		var tr trafficData
+		var groups []proxyGroup
+		var proxies map[string]proxyInfo
+		var rules []meowRule
+		var errs []string
+
+		if v, err := c.config(); err != nil {
+			errs = append(errs, "configs: "+err.Error())
+		} else {
+			cfg = v
+		}
+		if v, err := c.connectionCount(); err != nil {
+			errs = append(errs, "connections: "+err.Error())
+		} else {
+			connCount = v
+		}
+		if v, err := c.traffic(); err != nil {
+			errs = append(errs, "traffic: "+err.Error())
+		} else {
+			tr = v
+		}
+		if v, err := c.groups(); err != nil {
+			errs = append(errs, "groups: "+err.Error())
+		} else {
+			groups = v
+		}
+		if v, err := c.proxies(); err != nil {
+			errs = append(errs, "proxies: "+err.Error())
+		} else {
+			proxies = v
+		}
+		if v, err := c.rules(); err != nil {
+			errs = append(errs, "rules: "+err.Error())
+		} else {
+			rules = v
+		}
+
+		updateUI(func() {
+			a.cfg, a.connCount, a.traffic = cfg, connCount, tr
+			a.groups, a.rules = groups, rules
+			a.mergeMeasuredDelay(proxies)
+			a.proxies = proxies
+			// 订阅档案由 MeowGo 自己管理，不再依赖 meow 的 /api/subscriptions（它会合并进主配置）。
+			a.profiles = loadProfiles()
+			// 数据变了就让规则页的过滤/目标缓存失效。
+			a.rulesVersion++
+			if len(errs) > 0 {
+				a.status = trf("status.connectFail", strings.Join(errs[:1], ""))
+			} else {
+				a.status = trf("status.connected", meowBaseURL)
+			}
+		})
+	}()
+}
+
+// mergeMeasuredDelay 把本地测速缓存合并进刚拉到的代理数据。
+// meow 切换节点/重载配置后会把 delay 清零，若直接用它的返回值覆盖，
+// 已测出的速度就会变回"测试"：meow 有值时以它为准并同步缓存，
+// meow 归零时用本地缓存回填（手动测速的结果不会丢）。
+func (a *app) mergeMeasuredDelay(proxies map[string]proxyInfo) {
+	if a.measuredDelay == nil {
+		a.measuredDelay = make(map[string]int)
+	}
+	if a.failedProxies == nil {
+		a.failedProxies = make(map[string]bool)
+	}
+	for name, info := range proxies {
+		if info.Delay > 0 {
+			a.measuredDelay[name] = info.Delay
+			delete(a.failedProxies, name)
+		} else if cached := a.measuredDelay[name]; cached > 0 {
+			info.Delay = cached
+			proxies[name] = info
+		}
+	}
+}
+
+// runAction 在后台执行写操作，完成后刷新数据。
+func (a *app) runAction(fn func(c *meowClient) error, okMsg string) {
+	c := a.client
+	go func() {
+		err := fn(c)
+		updateUI(func() {
+			if err != nil {
+				a.status = trf("status.actionFail", err.Error())
+			} else {
+				a.status = okMsg
+			}
+			a.refresh()
+		})
+	}()
+}
+
+func (a *app) startTrafficTicker() {
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			tr, err := a.client.traffic()
+			if err != nil {
+				continue
+			}
+			// 只有概览页显示 traffic；其他页面静默存值，不触发整棵树重绘。
+			// 规则页有上万行，每秒重绘会累积大量临时节点，是内存暴涨的主因。
+			mygo.RunOnMain(func() {
+				if a.traffic == tr {
+					return
+				}
+				a.traffic = tr
+				if a.router.Path() == "/overview" {
+					for _, w := range mygo.Windows() {
+						w.Invalidate()
+					}
+				}
+			})
+		}
+	}()
+}
+
+func formatBytes(b int64) string {
+	if b < 1024 {
+		return fmt.Sprintf("%d B", b)
+	}
+	if b < 1024*1024 {
+		return fmt.Sprintf("%.1f KB", float64(b)/1024)
+	}
+	if b < 1024*1024*1024 {
+		return fmt.Sprintf("%.1f MB", float64(b)/(1024*1024))
+	}
+	return fmt.Sprintf("%.2f GB", float64(b)/(1024*1024*1024))
+}
+
+func formatUnix(sec int64) string {
+	if sec <= 0 {
+		return "-"
+	}
+	return time.Unix(sec, 0).Format("2006-01-02 15:04")
+}
+
+func (a *app) sortedProxyNames() []string {
+	names := make([]string, 0, len(a.proxies))
+	for name := range a.proxies {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (a *app) view(c *ui.Context) {
+	t := c.Theme()
+	if a.client == nil || a.client.secret != a.secret {
+		a.client = newMeowClient(meowBaseURL, a.secret)
+	}
+	// 整体结构：顶部整条标题栏 + 中间 Split（左右）+ 底部整条状态栏。
+	// 标题栏、状态栏贯穿左右各自成整体，Split 只控制中间的左右分栏。
+	ui.Column(c).Fill().Children(func() {
+		// 顶部标题栏：整条可拖动/双击最大化，左侧应用名，右侧排序/工具/窗口按钮。
+		a.titleBar(c)
+
+		// 中间：Split 占满标题栏与状态栏之间的剩余高度。
+		ui.Split(c, &a.sidebarWidth, func() {
+			ui.Column(c).Fill().Children(func() {
+				page := a.router.Path()
+				ui.Sidebar(c, &page, func() {
+					// 侧栏项：小手光标 + 加大上下 padding 让每项更高。
+					item := func(id string, icon *ui.SVG, label string) {
+						ui.SidebarItem(c, id, icon, label).Cursor(ui.CursorPointer).Padding(10, t.Space(2))
+					}
+					item("/overview", iconOverview, tr("nav.overview"))
+					item("/proxy", iconProxy, tr("nav.proxy"))
+					item("/subscription", iconSub, tr("nav.subscription"))
+					item("/group", iconGroup, tr("nav.group"))
+					item("/rule", iconRule, tr("nav.rule"))
+					item("/settings", iconSetting, tr("nav.settings"))
+				}).Padding(t.Space(2.5), t.Space(2.5), t.Space(2.5), t.Space(2.5)).Fill().OnChange(func() {
+					a.router.Push(page)
+					a.refresh()
+				})
+			})
+		}, func() {
+			ui.Column(c).Fill().Children(func() {
+				a.router.View(c, func(r *ui.Route) {
+					switch {
+					case r.Match("/overview"):
+						r.Title(tr("nav.overview"))
+						a.overviewPage(c)
+					case r.Match("/proxy"):
+						r.Title(tr("nav.proxy"))
+						a.proxyPage(c)
+					case r.Match("/subscription"):
+						r.Title(tr("nav.subscription"))
+						a.subscriptionPage(c)
+					case r.Match("/group"):
+						r.Title(tr("nav.group"))
+						a.groupPage(c)
+					case r.Match("/rule"):
+						r.Title(tr("nav.rule"))
+						a.rulePage(c)
+					case r.Match("/settings"):
+						r.Title(tr("nav.settings"))
+						a.settingsPage(c)
+					default:
+						simplePage(c, tr("page.notFound.title"), tr("page.notFound.desc"))
+					}
+				}).Fill()
+			})
+		}).Grow(1).SplitReset(200)
+
+		// 底部状态栏贯穿左右：左侧应用名 + 版本号 + 内存占用，右侧连接状态。
+		// 顶部 1px 灰边、背景跟随主题。
+		ui.Row(c).FillWidth().Padding(6, 20, 6, 10).AlignItems(ui.Center).Background(t.Background).
+			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+			ui.Text(c, appDisplayName).TextColor(t.TextMuted).FontSize(12)
+			ui.Box(c).Width(6)
+			ui.Text(c, Version).TextColor(t.TextMuted).FontSize(12)
+			ui.Box(c).Width(8)
+			ui.Text(c, a.memText).TextColor(t.TextMuted).FontSize(12)
+			ui.Box(c).Grow(1)
+			ui.Text(c, a.status).TextColor(t.TextMuted).FontSize(12)
+		})
+	})
+}
+
+// titleBar 是贯穿左右的一整条标题栏：左侧应用名，整条可拖动、双击切换最大化，
+// 右上角是排序控件、圆形工具按钮和三个窗口按钮。
+func (a *app) titleBar(c *ui.Context) {
+	t := c.Theme()
+
+	bar := ui.Row(c).FillWidth().Height(40).AlignItems(ui.Center).DragWindow()
+	if bar.WindowDoubleClicked() {
+		a.toggleMaximize()
+	}
+	bar.Children(func() {
+		// 左侧应用名：图标 + 应用名。
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 12).Children(func() {
+			if appIconSource != nil {
+				ui.Image(c, appIconSource).Width(20).Height(20)
+			}
+			ui.Text(c, appDisplayName).TextColor(t.Accent)
+		})
+
+		ui.Box(c).Grow(1).Height(40)
+
+		// 排序控件只在代理页显示：描述 + 名称/延迟分段，默认按名称。
+		if a.router.Path() == "/proxy" {
+			ui.Text(c, tr("win.sortBy")).TextColor(t.TextMuted).FontSize(12)
+			ui.Box(c).Width(6)
+			ui.Segmented(c, &a.proxySort, tr("proxy.sort.name"), tr("proxy.sort.delay")).FontSize(12).Label(tr("win.sortBy"))
+			ui.Box(c).Width(10)
+		}
+
+		// 圆形工具按钮（浅灰圆底 + 深色图标），悬停加深。
+		roundBtn := func(label string, icon *ui.SVG, fn func()) {
+			b := ui.ButtonBase(c).Label(label).Width(28).Height(28).Center().Radius(999)
+			if b.Hovered() {
+				b.Background(t.SurfacePressed)
+			} else {
+				b.Background(t.SurfaceHover)
+			}
+			if b.Children(func() {
+				ui.Icon(c, icon).FontSize(13).TextColor(t.Text)
+			}).Clicked() {
+				fn()
+			}
+		}
+		// 第一个圆形按钮只在代理页显示：一键测速所有代理（限制并发）。
+		if a.router.Path() == "/proxy" {
+			roundBtn(tr("win.testAll"), iconRefresh, func() { a.testAllProxies() })
+			ui.Box(c).Width(10)
+		}
+		// 太阳按钮：在深色/浅色主题间切换。
+		roundBtn(tr("win.theme"), iconSun, func() { a.toggleTheme() })
+		ui.Box(c).Width(8)
+
+		// 窗口按钮：平时透明，悬停时最小化/最大化变灰、关闭变红。
+		winBtn := func(label string, icon *ui.SVG, fn func(), danger bool) {
+			b := ui.ButtonBase(c).Label(label).Width(46).Height(40).Center()
+			hovered := b.Hovered()
+			switch {
+			case danger && hovered:
+				b.Background(t.Danger)
+			case danger:
+				b.Background(ui.Color{})
+			case hovered:
+				b.Background(t.SurfaceHover)
+			default:
+				b.Background(ui.Color{})
+			}
+			fg := t.Text
+			if danger && hovered {
+				// t.InverseText 在默认浅色主题里是零值（透明），不能当白色用。
+				// 红底上要用明确的白色叉。
+				fg = ui.RGB(255, 255, 255)
+			}
+			if b.Children(func() {
+				ui.Icon(c, icon).FontSize(15).TextColor(fg)
+			}).Clicked() {
+				fn()
+			}
+		}
+		winBtn(tr("win.minimize"), iconMinimize, func() { a.minimize() }, false)
+		if a.windowMaximized() {
+			winBtn(tr("win.restore"), iconRestore, func() { a.restore() }, false)
+		} else {
+			winBtn(tr("win.maximize"), iconMaximize, func() { a.maximize() }, false)
+		}
+		winBtn(tr("win.close"), iconClose, func() { a.closeWindow() }, true)
+	})
+}
+
+// simplePage 是设置页等尚未实现页面的占位内容。
+func simplePage(c *ui.Context, title, desc string) {
+	ui.Column(c).Fill().Padding(20, 24, 24, 24).Gap(10).Children(func() {
+		ui.Text(c, title).FontSize(28).Bold()
+		ui.Text(c, desc).TextColor(c.Theme().TextMuted)
+	})
+}
+
+func main() {
+	// 原生 UI 每帧重建视图，临时对象多；收紧 GC 目标，避免堆一路涨到 100+ MB。
+	debug.SetGCPercent(40)
+
+	// 读取语言偏好；偏好文件内容是下拉框显示的文字，需映射回语言 ID。
+	p := loadPrefs()
+	lang := p.Language
+	if lang == "" {
+		lang = languageOptions[0]
+	}
+	currentLang = langFromLabel(lang)
+
+	theme := p.Theme
+	if theme == "" {
+		theme = string(mygo.ThemeSystem)
+	}
+	applyTheme(theme) // 可在 App.Run 前调用，让启动时就是选定外观
+
+	a := &app{
+		router:       ui.NewRouter("/overview"),
+		sidebarWidth: 200,
+		groupType:    "select",
+		ruleType:     "DOMAIN",
+		ruleTarget:   "DIRECT",
+		language:     lang,
+		autoStart:    loadAutoStart(),
+		systemProxy:  loadSystemProxy(),
+		theme:        theme,
+	}
+	a.client = newMeowClient(meowBaseURL, "")
+
+	// 启动时使用上次选中的配置档案。档案由 MeowGo 自己维护，与 meow 的订阅 API 无关。
+	store := loadProfiles()
+	a.profiles = store
+	configPath, err := configPathFor(store, store.Active)
+	if err == nil {
+		if _, statErr := os.Stat(configPath); statErr != nil {
+			err = statErr
+		}
+	}
+	if err != nil {
+		log.Printf("active profile: %v; falling back to local config", err)
+		if dir := meowRuntimeDir(); dir != "" {
+			configPath = filepath.Join(dir, "config.yaml")
+		}
+		store.Active = localProfile
+		a.profiles = store
+		_ = saveProfiles(store)
+	}
+
+	// 控制器未运行时用选中的 YAML 拉起内置 meow.exe；退出时只清理自己启动的进程。
+	proc := &meowProcess{}
+	a.proc = proc
+	defer proc.stop()
+	if msg, err := proc.ensureMeow(meowAddr, configPath); err != nil {
+		a.status = trf("status.startFail", err.Error())
+		log.Print(a.status)
+	} else {
+		a.status = msg
+	}
+
+	a.startTrafficTicker()
+	a.startMemoryTicker()
+	mygo.App.WhenReady(func() {
+		w := mygo.NewWindow(mygo.WindowOptions{
+			Title:             "meow-rs",
+			Width:             1100,
+			Height:            760,
+			MinWidth:          720,
+			MinHeight:         520,
+			TitleBarStyle:     mygo.TitleBarHidden,
+			HideWindowButtons: true,
+			TitleBarHeight:    40,
+			Content:           ui.View(a.view),
+		})
+		// 运行时设置窗口图标，任务栏和标题栏显示应用图标（dev 模式同样生效）。
+		if err := w.SetIcon(appIconBytes(256)); err != nil {
+			log.Printf("window icon: %v", err)
+		}
+		// 吞掉 Ctrl+Shift+C：MyGo 默认用它打开原生 UI 检查器，容易误触；
+		// 需要调试时从设置页的“调试工具”按钮打开（内部走 F12）。
+		if err := mygo.GlobalShortcut.Register("Ctrl+Shift+C", func() {}); err != nil {
+			log.Printf("disable inspector shortcut: %v", err)
+		}
+		// 最大化/还原时同步自绘标题栏的图标。
+		w.OnMaximize(func() { updateUI(func() { a.maximized = true }) })
+		w.OnUnmaximize(func() { updateUI(func() { a.maximized = false }) })
+		a.setUpTray()
+		a.refresh()
+	})
+	// 退出时若系统代理由 MeowGo 开启，自动关闭，避免留下失效的代理设置。
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.closeSystemProxyOnQuit() })
+
+	// 最后一个窗口关闭（隐藏）后不退出，保持在系统托盘里。
+	mygo.App.OnWindowAllClosed(func() {})
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}

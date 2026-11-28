@@ -1,0 +1,29 @@
+/build/
+/.mygo/
+/.tools/
+/dist/
+mygo_windows_*.syso
+clash-mygo.exe
+
+# ===== meow 运行时敏感数据：订阅/节点/密码，绝不入库 =====
+# 用前导 / 限定仓库根，避免误伤 dist-staging/ 下的干净默认配置
+/runtime/meow/config.yaml
+/runtime/meow/config.yaml.bak
+/runtime/meow/profiles/
+
+# ===== meow 运行时数据库/缓存/日志 =====
+/runtime/meow/**/*.db
+/runtime/meow/**/*.db-shm
+/runtime/meow/**/*.db-wal
+/runtime/meow/**/*.lock
+/runtime/meow/**/selector-cache.json
+/runtime/meow/meow/logbook/run.json
+
+# ===== 注意：以下文件必须保留入库（GoReleaser 打包用，不含订阅数据）=====
+#   runtime/meow/meow.exe
+#   runtime/meow/wintun.dll
+#   runtime/meow/meow/Country.mmdb
+#   dist-staging/runtime/meow/config.yaml（干净默认配置）
+/.idea
+/.workbuddy
+/.agents

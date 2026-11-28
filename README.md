@@ -1,1 +1,2 @@
-# clash-mygo
+# meow-mygo
+meow-mygo

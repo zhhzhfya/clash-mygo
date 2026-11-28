@@ -1,0 +1,70 @@
+version: 2
+
+# module 路径 clash-mygo 没有点号，GoReleaser 默认的 go mod download 会失败，
+# 关掉 proxy 让它直接用本地 module 缓存。
+gomod:
+  proxy: false
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: clash-mygo
+    main: .
+    binary: clash-mygo
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - windows
+    goarch:
+      - amd64
+    # {{ .Tag }} 形如 v0.0.3，与设置页显示的版本字符串一致。
+    # 关键：main 包变量的链接符号名是 main.Version，不是模块路径 clash-mygo.Version。
+    # 用 -X clash-mygo.Version 会被静默忽略（不报错），设置页会一直显示 dev。
+    ldflags:
+      - -s -w -X main.Version={{ .Tag }}
+
+archives:
+  - id: clash-mygo
+    formats:
+      - zip
+    name_template: "clash-mygo_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # 内核与配置按 meowRuntimeDir() 期望的目录结构打包：
+    #   runtime/meow/meow.exe、runtime/meow/config.yaml、runtime/meow/meow/Country.mmdb
+    # 注意：dist-staging/runtime/meow/config.yaml 是干净默认配置（无订阅数据），
+    # 绝不能直接打包项目里的 runtime/meow/config.yaml（含真实节点和密码）。
+    # resources/app.png 已 //go:embed 进 exe，无需外部文件。
+    #
+    # 关键：GoReleaser 对「单个具体文件 src」的 dst 按【完整目标文件路径】处理，
+    # dst 写目录会把文件重命名（如 dst: runtime/meow 会把 config.yaml 改名成 meow），
+    # 多个 src 写同一 dst 还会互相覆盖。所以这里每个 dst 都必须写含文件名的完整路径。
+    files:
+      - src: dist-staging/runtime/meow/config.yaml
+        dst: runtime/meow/config.yaml
+      - src: runtime/meow/meow.exe
+        dst: runtime/meow/meow.exe
+      - src: runtime/meow/wintun.dll
+        dst: runtime/meow/wintun.dll
+      - src: runtime/meow/meow/Country.mmdb
+        dst: runtime/meow/meow/Country.mmdb
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"
+
+release:
+  draft: false
+  prerelease: auto
+  # 重发同名 tag（如 v0.0.4 修状态栏后重推）时，覆盖 release 里已存在的
+  # zip/checksums，否则 GoReleaser 上传会 422 失败或用户下载到旧包。
+  replace_existing_artifacts: true
