@@ -235,6 +235,10 @@ func (a *app) testAllProxies() {
 	if a.batchTesting {
 		return // 上一轮还没跑完，忽略重复点击
 	}
+	// 批量测速的目的是比较快慢，自动切到"按延迟"模式：
+	// 之前默认按名称，测速虽把延迟数字写回并刷新了卡片，但顺序仍按名称排，
+	// 看起来像"排序没执行"。切换后每个结果回来都会实时重排（见 onDone 的 updateUI）。
+	a.proxySort = 1
 	names := collectProxyNames(a.groups, a.proxies)
 	if len(names) == 0 {
 		a.status = tr("proxy.batchEmpty")
