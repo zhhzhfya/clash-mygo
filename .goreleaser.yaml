@@ -23,7 +23,9 @@ builds:
     # 关键：main 包变量的链接符号名是 main.Version，不是模块路径 clash-mygo.Version。
     # 用 -X clash-mygo.Version 会被静默忽略（不报错），设置页会一直显示 dev。
     ldflags:
-      - -s -w -X main.Version={{ .Tag }}
+      # -H windowsgui：编译为 GUI 子系统，双击启动不再弹出黑色控制台窗口。
+      # 注意：GUI 子系统下 fmt.Println 等控制台输出不可见（本项目不依赖）。
+      - -s -w -H windowsgui -X main.Version={{ .Tag }}
 
 archives:
   - id: clash-mygo

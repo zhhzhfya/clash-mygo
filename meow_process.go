@@ -55,7 +55,9 @@ func listenerPID(addr string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	out, err := exec.Command("netstat", "-ano", "-p", "tcp").Output()
+	c := exec.Command("netstat", "-ano", "-p", "tcp")
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	out, err := c.Output()
 	if err != nil {
 		return 0, err
 	}
@@ -77,7 +79,9 @@ func listenerPID(addr string) (int, error) {
 
 // processName 用 tasklist 查询 PID 对应的进程名。
 func processName(pid int) (string, error) {
-	out, err := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH").Output()
+	c := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH")
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	out, err := c.Output()
 	if err != nil {
 		return "", err
 	}
@@ -103,7 +107,9 @@ func takeOverMeowOnPort(addr string) (bool, error) {
 	if !strings.EqualFold(name, "meow.exe") {
 		return false, nil
 	}
-	if err := exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/F").Run(); err != nil {
+	kill := exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/F")
+	kill.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err := kill.Run(); err != nil {
 		return false, err
 	}
 	return true, nil
