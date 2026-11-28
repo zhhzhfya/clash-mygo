@@ -71,6 +71,23 @@ func (a *app) settingsPage(c *ui.Context) {
 					mygo.App.Quit()
 				}
 			})
+			// 检查更新：状态文本 + 按钮（检查 / 立即更新）。
+			ui.Row(c).Height(rowHeight).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(0, 16).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tr("settings.update")).Grow(1).FontSize(13)
+				ui.Text(c, a.updateStatus).TextColor(t.TextMuted).FontSize(12)
+				ui.Box(c).Width(8)
+				btnLabel := tr("settings.update.check")
+				if a.updateInfo.Version != "" {
+					btnLabel = trf("settings.update.install")
+				}
+				if ui.Button(c, btnLabel).FontSize(12).Clicked() && !a.updateBusy {
+					if a.updateInfo.Version != "" {
+						a.beginUpdate()
+					} else {
+						a.beginCheckUpdate()
+					}
+				}
+			})
 			// 应用版本：右侧只读显示版本号。
 			ui.Row(c).Height(rowHeight).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("settings.version")).Grow(1).FontSize(13)

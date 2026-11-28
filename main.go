@@ -48,9 +48,10 @@ type app struct {
 	client       *meowClient
 	proc         *meowProcess
 
-	secret  string
-	status  string
-	memText string // 左侧栏底部显示的内存占用，如 "356.9 MB"
+	secret    string
+	status    string
+	connected bool   // meow API 是否连通，决定状态栏圆点是绿色还是灰色
+	memText   string // 左侧栏底部显示的内存占用，如 "356.9 MB"
 
 	cfg       meowConfig
 	connCount int
@@ -94,6 +95,11 @@ type app struct {
 	systemProxy      bool   // 系统代理开关（概览页）
 	systemProxyOwned bool   // 系统代理是否由 MeowGo 开启（退出时只关自己开过的）
 	theme            string // 外观主题：light / dark / system
+
+	// 应用内更新
+	updateStatus string     // 更新检查结果 / 下载进度
+	updateInfo   updateInfo // 检查到的新版本信息
+	updateBusy   bool       // 防止重复点击更新
 }
 
 func mainWindow() *mygo.Window {
@@ -203,6 +209,7 @@ func (a *app) refresh() {
 			a.profiles = loadProfiles()
 			// 数据变了就让规则页的过滤/目标缓存失效。
 			a.rulesVersion++
+			a.connected = len(errs) == 0
 			if len(errs) > 0 {
 				a.status = trf("status.connectFail", strings.Join(errs[:1], ""))
 			} else {
@@ -365,16 +372,29 @@ func (a *app) view(c *ui.Context) {
 			})
 		}).Grow(1).SplitReset(200)
 
-		// 底部状态栏贯穿左右：左侧应用名 + 版本号 + 内存占用，右侧连接状态。
-		// 顶部 1px 灰边、背景跟随主题。
+		// 底部状态栏贯穿左右，仿 VS Code 风格：信息之间用细竖线分隔，
+		// 连接状态前带圆点（连通绿色、断开灰色）。顶部 1px 灰边、背景跟随主题。
 		ui.Row(c).FillWidth().Padding(6, 20, 6, 10).AlignItems(ui.Center).Background(t.Background).
 			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+			// sep 画一根 1px 竖线，两侧留白，用作信息项之间的分隔。
+			sep := func() {
+				ui.Box(c).Width(10)
+				ui.Box(c).Width(1).Height(12).Background(t.Border)
+				ui.Box(c).Width(10)
+			}
 			ui.Text(c, appDisplayName).TextColor(t.TextMuted).FontSize(12)
-			ui.Box(c).Width(6)
+			sep()
 			ui.Text(c, Version).TextColor(t.TextMuted).FontSize(12)
-			ui.Box(c).Width(8)
+			sep()
 			ui.Text(c, a.memText).TextColor(t.TextMuted).FontSize(12)
 			ui.Box(c).Grow(1)
+			// 连接状态：圆点颜色由 a.connected 决定，文字沿用 a.status（会被测速/订阅等操作临时覆盖）。
+			dotColor := t.TextMuted
+			if a.connected {
+				dotColor = t.Success
+			}
+			ui.Text(c, "●").FontSize(10).TextColor(dotColor)
+			ui.Box(c).Width(6)
 			ui.Text(c, a.status).TextColor(t.TextMuted).FontSize(12)
 		})
 	})
@@ -476,6 +496,15 @@ func simplePage(c *ui.Context, title, desc string) {
 }
 
 func main() {
+	// 更新器模式：必须最先判断，不能初始化 UI / 拉起 meow，否则会端口冲突。
+	// 该进程由主程序用 --__update 启动，只做文件替换再拉起新版本。
+	if len(os.Args) > 1 && os.Args[1] == updateFlag {
+		if err := runUpdater(os.Args[2:]); err != nil {
+			log.Printf("updater failed: %v", err)
+		}
+		return
+	}
+
 	// 原生 UI 每帧重建视图，临时对象多；收紧 GC 目标，避免堆一路涨到 100+ MB。
 	debug.SetGCPercent(40)
 
@@ -505,6 +534,10 @@ func main() {
 		theme:        theme,
 	}
 	a.client = newMeowClient(meowBaseURL, "")
+
+	// 旧版本的订阅档案存在程序目录里，先搬到用户目录，再加载清单。
+	// 必须在 loadProfiles 之前，否则首次升级启动会因找不到档案回退到本地配置。
+	migrateProfiles()
 
 	// 启动时使用上次选中的配置档案。档案由 MeowGo 自己维护，与 meow 的订阅 API 无关。
 	store := loadProfiles()

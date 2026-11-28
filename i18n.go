@@ -180,6 +180,15 @@ var messages = map[string][3]string{
 	"settings.quit":                  {"退出应用", "Quit application", "結束應用程式"},
 	"settings.quit.button":           {"退出应用", "Quit", "結束"},
 	"settings.version":               {"应用版本", "Version", "應用程式版本"},
+	"settings.update":                {"检查更新", "Check for updates", "檢查更新"},
+	"settings.update.check":          {"检查", "Check", "檢查"},
+	"settings.update.checking":       {"正在检查更新...", "Checking for updates...", "正在檢查更新..."},
+	"settings.update.latest":         {"已是最新版本", "You are up to date", "已是最新版本"},
+	"settings.update.found":          {"发现新版本 %s", "New version %s available", "發現新版本 %s"},
+	"settings.update.downloading":    {"正在下载并校验...", "Downloading and verifying...", "正在下載並校驗..."},
+	"settings.update.install":        {"立即更新", "Update now", "立即更新"},
+	"settings.update.failed":         {"更新失败: %s", "Update failed: %s", "更新失敗: %s"},
+	"settings.update.dev":            {"开发版不支持在线更新", "Dev build does not support updates", "開發版不支援線上更新"},
 
 	// 托盘菜单
 	"tray.show":     {"显示 ClashMyGo", "Show ClashMyGo", "顯示 ClashMyGo"},

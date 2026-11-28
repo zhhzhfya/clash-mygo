@@ -9,6 +9,7 @@ permissions:
   contents: write
 
 jobs:
+  # 阶段一：GoReleaser 构建绿色版 zip 并创建 Release（原流程不动）。
   release:
     runs-on: ubuntu-latest
     steps:
@@ -27,3 +28,68 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # 阶段二：在 Windows runner 上把 zip 编译成安装版 setup.exe，
+  # 上传到同一个 Release。失败不影响绿色版 zip 已发布。
+  installer:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Inno Setup 6
+        run: choco install innosetup --no-progress -y
+
+      # tag 形如 v0.0.5，Inno Setup 版本号不要带前缀 v。
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag -replace '^v', ''
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      # 下载 GoReleaser 刚发布的 zip（只有它含干净配置 + 内核，绝不带订阅数据）。
+      - name: Download release zip
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path staging | Out-Null
+          gh release download "${{ github.ref_name }}" `
+            --repo "${{ github.repository }}" `
+            --pattern "*windows_amd64.zip" `
+            --dir staging
+
+      - name: Extract zip
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path staging -Filter "*.zip" | Select-Object -First 1
+          if (-not $zip) { throw "No release zip found in staging" }
+          Expand-Archive -Path $zip.FullName -DestinationPath staging/app -Force
+          Get-ChildItem -Path staging/app -Recurse -File | Select-Object -ExpandProperty FullName
+
+      # /D 注入版本号和源码目录；路径用 Windows 反斜杠。
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "$env:ProgramFiles\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          $src = (Resolve-Path "staging/app").Path
+          & $iscc /DMyAppVersion=${{ steps.ver.outputs.version }} /DSourceDir="$src" installer\setup.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+      # --clobber 允许重发同名 tag 时覆盖旧的 setup.exe（配合 goreleaser 的
+      # replace_existing_artifacts，重发版本时 zip 和 installer 都是新的）。
+      - name: Upload installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path installer-output -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No installer exe produced" }
+          gh release upload "${{ github.ref_name }}" $exe.FullName `
+            --repo "${{ github.repository }}" --clobber

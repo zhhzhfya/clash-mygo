@@ -54,12 +54,71 @@ func profilesManifestPath() string {
 	return filepath.Join(dir, "profiles.json")
 }
 
+// profilesDir 返回订阅档案的存放目录。放在用户目录（与 profiles.json 同级），
+// 而不是程序目录里——这样程序目录可以被安装器/自更新器整体覆盖而不丢订阅。
 func profilesDir() string {
+	dir := meowUserDataDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "profiles")
+}
+
+// legacyProfilesDir 是旧版本把订阅档案存在程序目录里的位置，仅用于升级迁移。
+func legacyProfilesDir() string {
 	dir := meowRuntimeDir()
 	if dir == "" {
 		return ""
 	}
 	return filepath.Join(dir, "profiles")
+}
+
+// migrateProfilesFrom 把旧目录里的订阅 YAML 复制到新目录。
+// 只在目标不存在时复制（不覆盖用户已有的较新档案），源文件保留以便回滚。
+// 返回实际迁移的文件数。
+func migrateProfilesFrom(oldDir, newDir string) int {
+	if oldDir == "" || newDir == "" || filepath.Clean(oldDir) == filepath.Clean(newDir) {
+		return 0
+	}
+	entries, err := os.ReadDir(oldDir)
+	if err != nil {
+		return 0 // 旧目录不存在，正常情况
+	}
+	moved := 0
+	for _, e := range entries {
+		if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".yaml") {
+			continue
+		}
+		src := filepath.Join(oldDir, e.Name())
+		dst := filepath.Join(newDir, e.Name())
+		if _, err := os.Stat(dst); err == nil {
+			continue // 目标已存在，不覆盖
+		}
+		b, err := os.ReadFile(src)
+		if err != nil {
+			log.Printf("profiles: migrate read %s: %v", src, err)
+			continue
+		}
+		if err := os.MkdirAll(newDir, 0o755); err != nil {
+			log.Printf("profiles: migrate mkdir: %v", err)
+			return moved
+		}
+		if err := os.WriteFile(dst, b, 0o600); err != nil {
+			log.Printf("profiles: migrate write %s: %v", dst, err)
+			continue
+		}
+		moved++
+	}
+	return moved
+}
+
+// migrateProfiles 在启动时把旧程序目录里的订阅档案搬到用户目录。
+// 失败只记日志，不阻断启动。
+func migrateProfiles() {
+	n := migrateProfilesFrom(legacyProfilesDir(), profilesDir())
+	if n > 0 {
+		log.Printf("profiles: migrated %d subscription file(s) to user dir", n)
+	}
 }
 
 func loadProfiles() profileStore {
@@ -127,7 +186,13 @@ func configPathFor(s profileStore, name string) (string, error) {
 			if p.File == "" {
 				return "", fmt.Errorf("profile %q has no file", name)
 			}
-			return filepath.Join(dir, "profiles", p.File), nil
+			// 订阅档案已搬到用户目录；不能再用 meowRuntimeDir()/profiles，
+			// 否则启动 meow 时读的是迁移前的旧副本。
+			profiles := profilesDir()
+			if profiles == "" {
+				return "", fmt.Errorf("cannot resolve user config dir")
+			}
+			return filepath.Join(profiles, p.File), nil
 		}
 	}
 	return "", fmt.Errorf("profile %q not found", name)
