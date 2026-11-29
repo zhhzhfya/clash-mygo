@@ -43,7 +43,7 @@ func (a *app) ruleTargets() []string {
 
 func (a *app) rulePage(c *ui.Context) {
 	t := c.Theme()
-	ui.Scroll(c).Fill().Padding(0, 12, 20, 12).Gap(14).Children(func() {
+	ui.Scroll(c).Fill().Padding(12, 10, 20, 10).Gap(10).Children(func() {
 		card(c, tr("rule.add.title"), func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Select(c, &a.ruleType, []string{
@@ -143,7 +143,7 @@ func (a *app) addRule() {
 	if ruleType == "MATCH" {
 		rule = "MATCH," + target
 	} else if payload == "" {
-		a.status = tr("rule.needPayload")
+		a.setStatus("rule.needPayload")
 		return
 	} else {
 		rule = ruleType + "," + payload + "," + target

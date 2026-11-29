@@ -69,15 +69,15 @@ func refreshWinINet() {
 func (a *app) applySystemProxy() {
 	if err := writeSystemProxy(a.systemProxy, a.cfg.Port); err != nil {
 		log.Printf("system proxy: %v", err)
-		a.status = trf("overview.systemProxy.fail", err.Error())
+		a.setStatus("overview.systemProxy.fail", err.Error())
 		return
 	}
 	// 只有写入成功才算真正“由 MeowGo 开启”，退出时才负责关闭它。
 	a.systemProxyOwned = a.systemProxy
 	if a.systemProxy {
-		a.status = tr("overview.systemProxy.on")
+		a.setStatus("overview.systemProxy.on")
 	} else {
-		a.status = tr("overview.systemProxy.off")
+		a.setStatus("overview.systemProxy.off")
 	}
 }
 

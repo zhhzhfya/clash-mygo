@@ -30,7 +30,7 @@ func (a *app) groupPage(c *ui.Context) {
 		a.proxyNames = a.sortedProxyNames()
 		a.proxyChecked = make([]bool, len(a.proxyNames))
 	}
-	ui.Scroll(c).Fill().Padding(0, 12, 20, 12).Gap(14).Children(func() {
+	ui.Scroll(c).Fill().Padding(12, 10, 20, 10).Gap(10).Children(func() {
 		card(c, tr("group.create.title"), func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.TextInput(c, &a.groupName).Placeholder(tr("group.name")).Width(150).FontSize(12)

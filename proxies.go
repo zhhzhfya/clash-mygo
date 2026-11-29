@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -14,29 +15,13 @@ const batchTestConcurrency = 5
 
 func (a *app) proxyPage(c *ui.Context) {
 	t := c.Theme()
-	ui.Scroll(c).Fill().Padding(0, 12, 20, 12).Gap(14).Children(func() {
+	ui.Scroll(c).Fill().Padding(12, 10, 20, 10).Gap(10).Children(func() {
 		if len(a.groups) == 0 {
 			ui.Text(c, tr("proxy.empty")).TextColor(t.TextMuted)
 			return
 		}
 		for _, g := range a.groups {
-			group := g
-			card(c, group.Name, func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Badge(c, group.Type)
-					if group.Now != "" {
-						ui.Text(c, trf("proxy.current", group.Now)).TextColor(t.TextMuted).FontSize(12)
-					}
-				})
-				// 每项固定宽度，Wrap 自动排成整齐的几列。
-				// 按标题栏选择的顺序展示：默认按名称，可切换按延迟（未测速的排末尾）。
-				names := sortedProxyNames(group.Proxies, a.proxies, a.proxySort)
-				ui.Row(c).Wrap().Gap(8).Padding(10, 0, 0, 0).Children(func() {
-					for _, name := range names {
-						a.proxyNode(c, group, name)
-					}
-				})
-			})
+			a.proxyGroupCard(c, g)
 		}
 	})
 }
@@ -48,11 +33,11 @@ func (a *app) proxyNode(c *ui.Context, group proxyGroup, name string) {
 	selectable := group.Type == "select"
 	selected := selectable && name == group.Now
 
-	bg := t.Surface
+	bg := cardBackground(t)
 	fg := t.Text
 	muted := t.TextMuted
 	// udp 标签底色 / 测试按钮 hover 底色：蓝底卡片上用半透明黑（白字对比更清晰、框更明显），
-	// 浅灰卡片上用主题浅灰。
+	// 白色卡片上用主题浅灰。
 	chipBg := t.SurfaceHover
 	if selected {
 		bg = t.Accent
@@ -229,9 +214,125 @@ func runBatchDelayTest(client *meowClient, names []string, concurrency int, onDo
 	}
 }
 
-// testAllProxies 标题栏按钮触发：批量测速所有节点，限制并发并在状态栏显示进度。
-// 代际 batchRun 用于丢弃切配置后仍在途的旧结果。
+// smallIconButton 是分组卡片右上角的小图标按钮：hover 灰底，平时透明。
+func smallIconButton(c *ui.Context, t *ui.Theme, label string, icon *ui.SVG, fn func()) {
+	b := ui.ButtonBase(c).Label(label).Width(26).Height(26).Center().Radius(20)
+	if b.Hovered() {
+		b.Background(t.SurfaceHover)
+	} else {
+		b.Background(ui.Color{})
+	}
+	if b.Children(func() {
+		ui.Icon(c, icon).FontSize(12).TextColor(t.TextMuted)
+	}).Clicked() {
+		fn()
+	}
+}
+
+// proxyGroupCard 是代理分组卡片：标题右侧显示节点数、搜索、本组测速、展开/合并。
+func (a *app) proxyGroupCard(c *ui.Context, group proxyGroup) {
+	t := c.Theme()
+	// 测试或非常规启动时 app 可能未走 main 里的初始化，这里兜底建表。
+	if a.groupSearch == nil {
+		a.groupSearch = make(map[string]string)
+	}
+	if a.groupSearchOpen == nil {
+		a.groupSearchOpen = make(map[string]bool)
+	}
+	if a.groupCollapsed == nil {
+		a.groupCollapsed = make(map[string]bool)
+	}
+	collapsed := a.groupCollapsed[group.Name]
+	ui.Column(c).Gap(0).Padding(5, 5, 10, 10).Background(cardBackground(t)).Radius(t.Radius + 4).Children(func() {
+		// 整行可点击折叠/展开，鼠标显示小手；行内按钮会自己消费点击，不会冒泡到这里。
+		header := ui.Row(c).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		if header.Clicked() {
+			a.groupCollapsed[group.Name] = !collapsed
+		}
+		header.Children(func() {
+			ui.Text(c, group.Name).TextColor(t.Accent).Grow(1)
+			ui.Text(c, trf("proxy.group.count", len(group.Proxies))).TextColor(t.TextMuted).FontSize(11)
+			ui.Box(c).Width(10)
+			// 搜索按钮就在原位变成输入框，不额外占用一行。
+			if a.groupSearchOpen[group.Name] {
+				keyword := a.groupSearch[group.Name]
+				ui.Row(c).Width(170).Height(26).AlignItems(ui.Center).Gap(4).
+					Background(t.SurfaceHover).Radius(999).Padding(0, 0, 0, 8).Children(func() {
+					// 去掉输入框自身边框和蓝色聚焦环，只保留胶囊底色的提示；高度压到和普通按钮一致。
+					if ui.TextInput(c, &keyword).Placeholder(tr("proxy.group.searchHint")).FontSize(12).
+						Background(ui.Color{}).BorderWidth(0, 0, 0, 0).Padding(0, 4).
+						FocusRingColor(ui.Color{}).Height(30).Grow(1).Changed() {
+						a.groupSearch[group.Name] = keyword
+					}
+					smallIconButton(c, t, tr("proxy.group.search"), iconSearch, func() {
+						a.groupSearchOpen[group.Name] = false
+						a.groupSearch[group.Name] = ""
+					})
+				})
+			} else {
+				smallIconButton(c, t, tr("proxy.group.search"), iconSearch, func() {
+					a.groupSearchOpen[group.Name] = true
+				})
+			}
+			ui.Box(c).Width(4)
+			smallIconButton(c, t, tr("proxy.group.test"), iconZap, func() {
+				a.testGroupProxies(group)
+			})
+			ui.Box(c).Width(4)
+			collapseIcon, collapseLabel := iconChevronUp, tr("proxy.group.collapse")
+			if collapsed {
+				collapseIcon, collapseLabel = iconChevronDn, tr("proxy.group.expand")
+			}
+			smallIconButton(c, t, collapseLabel, collapseIcon, func() {
+				a.groupCollapsed[group.Name] = !collapsed
+			})
+		})
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Badge(c, group.Type)
+			if group.Now != "" {
+				ui.Text(c, trf("proxy.current", group.Now)).TextColor(t.TextMuted).FontSize(12)
+			}
+		})
+		if collapsed {
+			return
+		}
+		names := sortedProxyNames(group.Proxies, a.proxies, a.proxySort)
+		if q := strings.TrimSpace(a.groupSearch[group.Name]); q != "" {
+			q = strings.ToLower(q)
+			filtered := make([]string, 0, len(names))
+			for _, name := range names {
+				if strings.Contains(strings.ToLower(name), q) {
+					filtered = append(filtered, name)
+				}
+			}
+			names = filtered
+		}
+		if len(names) == 0 {
+			ui.Text(c, tr("proxy.group.noMatch")).TextColor(t.TextMuted).FontSize(12)
+			return
+		}
+		// 每项固定宽度，Wrap 自动排成整齐的几列。
+		ui.Row(c).Wrap().Gap(10).Padding(10, 0, 0, 0).Children(func() {
+			for _, name := range names {
+				a.proxyNode(c, group, name)
+			}
+		})
+	})
+}
+
+// testAllProxies 标题栏按钮触发：批量测速所有节点。
 func (a *app) testAllProxies() {
+	a.testProxyNames(collectProxyNames(a.groups, a.proxies))
+}
+
+// testGroupProxies 分组卡片按钮触发：测该组成员；子组交由 meow 级联测其成员。
+func (a *app) testGroupProxies(group proxyGroup) {
+	a.testProxyNames(collectProxyNames([]proxyGroup{group}, a.proxies))
+}
+
+// testProxyNames 批量测速给定节点，限制并发并在状态栏显示进度。
+// 代际 batchRun 用于丢弃切配置后仍在途的旧结果。
+func (a *app) testProxyNames(names []string) {
 	if a.batchTesting {
 		return // 上一轮还没跑完，忽略重复点击
 	}
@@ -239,9 +340,8 @@ func (a *app) testAllProxies() {
 	// 之前默认按名称，测速虽把延迟数字写回并刷新了卡片，但顺序仍按名称排，
 	// 看起来像"排序没执行"。切换后每个结果回来都会实时重排（见 onDone 的 updateUI）。
 	a.proxySort = 1
-	names := collectProxyNames(a.groups, a.proxies)
 	if len(names) == 0 {
-		a.status = tr("proxy.batchEmpty")
+		a.setStatus("proxy.batchEmpty")
 		return
 	}
 	if a.testingProxies == nil {
@@ -262,7 +362,7 @@ func (a *app) testAllProxies() {
 		a.testingProxies[name] = true
 		delete(a.failedProxies, name) // 新一轮测速，先清掉旧的失败标记
 	}
-	a.status = trf("proxy.batchStart", a.batchTotal)
+	a.setStatus("proxy.batchStart", a.batchTotal)
 
 	client := a.client
 	go runBatchDelayTest(client, names, batchTestConcurrency,
@@ -284,7 +384,7 @@ func (a *app) testAllProxies() {
 					}
 				}
 				a.batchDone++
-				a.status = trf("proxy.batchProgress", a.batchDone, a.batchTotal)
+				a.setStatus("proxy.batchProgress", a.batchDone, a.batchTotal)
 			})
 		},
 		func() {
@@ -293,7 +393,7 @@ func (a *app) testAllProxies() {
 					return
 				}
 				a.batchTesting = false
-				a.status = trf("proxy.batchDone", a.batchDone, a.batchTotal)
+				a.setStatus("proxy.batchDone", a.batchDone, a.batchTotal)
 			})
 		})
 }
@@ -329,7 +429,7 @@ func (a *app) testProxy(name string) {
 				if err != nil {
 					reason = err.Error()
 				}
-				a.status = trf("proxy.testFail", reason)
+				a.setStatus("proxy.testFail", reason)
 				return
 			}
 			delete(a.failedProxies, name)
@@ -338,7 +438,7 @@ func (a *app) testProxy(name string) {
 				info.Delay = delay
 				a.proxies[name] = info
 			}
-			a.status = trf("proxy.tested", name, delay)
+			a.setStatus("proxy.tested", name, delay)
 		})
 	}()
 }

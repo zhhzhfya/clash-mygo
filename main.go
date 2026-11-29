@@ -38,6 +38,12 @@ var (
 	iconRefresh = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/></svg>`)
 	iconSun     = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`)
 
+	// 代理分组卡片右上角按钮图标。
+	iconSearch    = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>`)
+	iconZap       = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>`)
+	iconChevronUp = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>`)
+	iconChevronDn = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`)
+
 	// 左侧标题栏应用图标：从内嵌 icon.png 解码一次，避免每帧重复解码。
 	appIconSource, _ = ui.DecodeImage(appIconBytes(48))
 )
@@ -48,10 +54,12 @@ type app struct {
 	client       *meowClient
 	proc         *meowProcess
 
-	secret    string
-	status    string
-	connected bool   // meow API 是否连通，决定状态栏圆点是绿色还是灰色
-	memText   string // 左侧栏底部显示的内存占用，如 "356.9 MB"
+	secret     string
+	status     string
+	statusKey  string // status 对应的 i18n key，非空时按当前语言重新渲染
+	statusArgs []any  // status 的格式化参数
+	connected  bool   // meow API 是否连通，决定状态栏圆点是绿色还是灰色
+	memText    string // 左侧栏底部显示的内存占用，如 "356.9 MB"
 
 	cfg       meowConfig
 	connCount int
@@ -68,13 +76,16 @@ type app struct {
 	groupTolerance               string
 	proxyNames                   []string
 	proxyChecked                 []bool
-	testingProxies               map[string]bool // 正在测速的节点集合，支持多个节点并发测速
-	failedProxies                map[string]bool // 测速失败（超时/不可达）的节点，显示"超时"而不是变回"测试"
-	measuredDelay                map[string]int  // 本地测得的延迟缓存：meow 切换节点后会清零 delay，用它保住测速结果
-	batchTesting                 bool            // 标题栏按钮触发的批量测速是否进行中，防止重复点击
-	batchDone, batchTotal        int             // 批量测速进度
-	batchRun                     uint64          // 批量测速代际：切换配置后旧任务的结果直接丢弃
-	proxySort                    int             // 代理页排序：0=按名称（默认），1=按延迟
+	testingProxies               map[string]bool   // 正在测速的节点集合，支持多个节点并发测速
+	failedProxies                map[string]bool   // 测速失败（超时/不可达）的节点，显示"超时"而不是变回"测试"
+	measuredDelay                map[string]int    // 本地测得的延迟缓存：meow 切换节点后会清零 delay，用它保住测速结果
+	batchTesting                 bool              // 标题栏按钮触发的批量测速是否进行中，防止重复点击
+	batchDone, batchTotal        int               // 批量测速进度
+	batchRun                     uint64            // 批量测速代际：切换配置后旧任务的结果直接丢弃
+	proxySort                    int               // 代理页排序：0=按名称（默认），1=按延迟
+	groupSearch                  map[string]string // 每个代理组的搜索词
+	groupSearchOpen              map[string]bool   // 每个代理组的搜索框是否展开
+	groupCollapsed               map[string]bool   // 每个代理组是否折叠
 	ruleType, rulePayload        string
 	ruleTarget, ruleFilter       string
 	rulePageIndex                int // 规则分页，从 0 开始
@@ -97,9 +108,48 @@ type app struct {
 	theme            string // 外观主题：light / dark / system
 
 	// 应用内更新
-	updateStatus string     // 更新检查结果 / 下载进度
-	updateInfo   updateInfo // 检查到的新版本信息
-	updateBusy   bool       // 防止重复点击更新
+	updateStatus     string     // 更新检查结果 / 下载进度
+	updateStatusKey  string     // updateStatus 对应的 i18n key，非空时按当前语言重新渲染
+	updateStatusArgs []any      // updateStatus 的格式化参数
+	updateInfo       updateInfo // 检查到的新版本信息
+	updateBusy       bool       // 防止重复点击更新
+}
+
+// setStatus 记录状态文案的 i18n key 和参数；切换语言后状态栏会按新语言重新渲染。
+func (a *app) setStatus(key string, args ...any) {
+	a.statusKey = key
+	a.statusArgs = args
+	a.status = trf(key, args...)
+}
+
+// setRawStatus 设置已翻译好的状态文案（如 meow 启动提示），不参与语言切换。
+func (a *app) setRawStatus(msg string) {
+	a.statusKey = ""
+	a.statusArgs = nil
+	a.status = msg
+}
+
+// statusText 返回按当前语言渲染的状态栏文案。
+func (a *app) statusText() string {
+	if a.statusKey != "" {
+		return trf(a.statusKey, a.statusArgs...)
+	}
+	return a.status
+}
+
+// setUpdateStatus 记录更新状态文案的 i18n key，切换语言后同步刷新。
+func (a *app) setUpdateStatus(key string, args ...any) {
+	a.updateStatusKey = key
+	a.updateStatusArgs = args
+	a.updateStatus = trf(key, args...)
+}
+
+// updateStatusText 返回按当前语言渲染的更新状态文案。
+func (a *app) updateStatusText() string {
+	if a.updateStatusKey != "" {
+		return trf(a.updateStatusKey, a.updateStatusArgs...)
+	}
+	return a.updateStatus
 }
 
 func mainWindow() *mygo.Window {
@@ -211,9 +261,9 @@ func (a *app) refresh() {
 			a.rulesVersion++
 			a.connected = len(errs) == 0
 			if len(errs) > 0 {
-				a.status = trf("status.connectFail", strings.Join(errs[:1], ""))
+				a.setStatus("status.connectFail", strings.Join(errs[:1], ""))
 			} else {
-				a.status = trf("status.connected", meowBaseURL)
+				a.setStatus("status.connected", meowBaseURL)
 			}
 		})
 	}()
@@ -248,9 +298,9 @@ func (a *app) runAction(fn func(c *meowClient) error, okMsg string) {
 		err := fn(c)
 		updateUI(func() {
 			if err != nil {
-				a.status = trf("status.actionFail", err.Error())
+				a.setStatus("status.actionFail", err.Error())
 			} else {
-				a.status = okMsg
+				a.setRawStatus(okMsg)
 			}
 			a.refresh()
 		})
@@ -344,7 +394,7 @@ func (a *app) view(c *ui.Context) {
 				})
 			})
 		}, func() {
-			ui.Column(c).Fill().Children(func() {
+			ui.Column(c).Fill().Background(pageBackground(t)).Children(func() {
 				a.router.View(c, func(r *ui.Route) {
 					switch {
 					case r.Match("/overview"):
@@ -395,7 +445,7 @@ func (a *app) view(c *ui.Context) {
 			}
 			ui.Text(c, "●").FontSize(10).TextColor(dotColor)
 			ui.Box(c).Width(6)
-			ui.Text(c, a.status).TextColor(t.TextMuted).FontSize(12)
+			ui.Text(c, a.statusText()).TextColor(t.TextMuted).FontSize(12)
 		})
 	})
 }
@@ -405,7 +455,9 @@ func (a *app) view(c *ui.Context) {
 func (a *app) titleBar(c *ui.Context) {
 	t := c.Theme()
 
-	bar := ui.Row(c).FillWidth().Height(40).AlignItems(ui.Center).DragWindow()
+	// 底部 1px 灰线和状态栏顶边保持一致，把标题栏和内容区分开。
+	bar := ui.Row(c).FillWidth().Height(40).AlignItems(ui.Center).DragWindow().
+		BorderWidth(0, 0, 1, 0).BorderColor(t.Border)
 	if bar.WindowDoubleClicked() {
 		a.toggleMaximize()
 	}
@@ -487,6 +539,23 @@ func (a *app) titleBar(c *ui.Context) {
 	})
 }
 
+// pageBackground 是右侧内容区背景：浅色用 #f4f4f5（主题 Surface），
+// 深色保持深色主题的底色，避免卡片比页面还暗。
+func pageBackground(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return t.Background
+	}
+	return t.Surface
+}
+
+// cardBackground 是卡片背景：浅色用纯白，深色沿用主题 Surface。
+func cardBackground(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return t.Surface
+	}
+	return t.Background
+}
+
 // simplePage 是设置页等尚未实现页面的占位内容。
 func simplePage(c *ui.Context, title, desc string) {
 	ui.Column(c).Fill().Padding(20, 24, 24, 24).Gap(10).Children(func() {
@@ -523,15 +592,18 @@ func main() {
 	applyTheme(theme) // 可在 App.Run 前调用，让启动时就是选定外观
 
 	a := &app{
-		router:       ui.NewRouter("/overview"),
-		sidebarWidth: 200,
-		groupType:    "select",
-		ruleType:     "DOMAIN",
-		ruleTarget:   "DIRECT",
-		language:     lang,
-		autoStart:    loadAutoStart(),
-		systemProxy:  loadSystemProxy(),
-		theme:        theme,
+		router:          ui.NewRouter("/overview"),
+		sidebarWidth:    200,
+		groupType:       "select",
+		ruleType:        "DOMAIN",
+		ruleTarget:      "DIRECT",
+		groupSearch:     make(map[string]string),
+		groupSearchOpen: make(map[string]bool),
+		groupCollapsed:  make(map[string]bool),
+		language:        lang,
+		autoStart:       loadAutoStart(),
+		systemProxy:     loadSystemProxy(),
+		theme:           theme,
 	}
 	a.client = newMeowClient(meowBaseURL, "")
 
@@ -563,10 +635,10 @@ func main() {
 	a.proc = proc
 	defer proc.stop()
 	if msg, err := proc.ensureMeow(meowAddr, configPath); err != nil {
-		a.status = trf("status.startFail", err.Error())
-		log.Print(a.status)
+		a.setStatus("status.startFail", err.Error())
+		log.Print(a.statusText())
 	} else {
-		a.status = msg
+		a.setRawStatus(msg)
 	}
 
 	a.startTrafficTicker()

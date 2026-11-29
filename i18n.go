@@ -98,6 +98,14 @@ var messages = map[string][3]string{
 	"proxy.batchStart":    {"开始测速 %d 个节点", "Testing %d proxies", "開始測速 %d 個節點"},
 	"proxy.batchProgress": {"测速中 %d/%d", "Testing %d/%d", "測速中 %d/%d"},
 	"proxy.batchDone":     {"测速完成 %d/%d", "Tested %d/%d", "測速完成 %d/%d"},
+	// 代理组卡片右上角动作
+	"proxy.group.count":      {"%d 个节点", "%d proxies", "%d 個節點"},
+	"proxy.group.search":     {"搜索节点", "Search proxies", "搜尋節點"},
+	"proxy.group.test":       {"测速本组", "Test this group", "測速本群組"},
+	"proxy.group.expand":     {"展开", "Expand", "展開"},
+	"proxy.group.collapse":   {"合并", "Collapse", "合併"},
+	"proxy.group.searchHint": {"搜索节点…", "Search proxies…", "搜尋節點…"},
+	"proxy.group.noMatch":    {"没有匹配的节点", "No matching proxies", "沒有符合的節點"},
 
 	// 订阅页：每个订阅是一份独立配置档案
 	"sub.add.title":     {"新增订阅", "ADD SUBSCRIPTION", "新增訂閱"},

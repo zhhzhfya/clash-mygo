@@ -13,23 +13,23 @@ func (a *app) beginCheckUpdate() {
 	}
 	a.updateBusy = true
 	a.updateInfo = updateInfo{}
-	a.updateStatus = tr("settings.update.checking")
+	a.setUpdateStatus("settings.update.checking")
 
 	go func() {
 		info, has, err := checkUpdate(Version)
 		updateUI(func() {
 			a.updateBusy = false
 			if err != nil {
-				a.updateStatus = trf("settings.update.failed", err.Error())
+				a.setUpdateStatus("settings.update.failed", err.Error())
 				log.Printf("check update: %v", err)
 				return
 			}
 			if !has {
-				a.updateStatus = tr("settings.update.latest")
+				a.setUpdateStatus("settings.update.latest")
 				return
 			}
 			a.updateInfo = info
-			a.updateStatus = trf("settings.update.found", info.Version)
+			a.setUpdateStatus("settings.update.found", info.Version)
 		})
 	}()
 }
@@ -41,7 +41,7 @@ func (a *app) beginUpdate() {
 		return
 	}
 	a.updateBusy = true
-	a.updateStatus = tr("settings.update.downloading")
+	a.setUpdateStatus("settings.update.downloading")
 	info := a.updateInfo
 
 	go func() {
@@ -49,7 +49,7 @@ func (a *app) beginUpdate() {
 		updateUI(func() {
 			a.updateBusy = false
 			if err != nil {
-				a.updateStatus = trf("settings.update.failed", err.Error())
+				a.setUpdateStatus("settings.update.failed", err.Error())
 				log.Printf("apply update: %v", err)
 				return
 			}

@@ -19,8 +19,8 @@ const (
 // settingsPage 设置页：主题、语言、开机自启，样式为圆角卡片、项间分隔线。
 func (a *app) settingsPage(c *ui.Context) {
 	t := c.Theme()
-	ui.Scroll(c).Fill().Padding(0, 12, 20, 12).Children(func() {
-		ui.Column(c).Background(t.Surface).Radius(t.Radius + 4).Children(func() {
+	ui.Scroll(c).Fill().Padding(12, 10, 20, 10).Gap(10).Children(func() {
+		ui.Column(c).Background(cardBackground(t)).Radius(t.Radius + 4).Children(func() {
 			// 三项统一行高：固定 40px + 垂直居中，行间用顶边 1px（主题灰线）分割。
 			const rowHeight = 40
 			// 主题：浅色 / 深色 / 跟随系统
@@ -64,17 +64,10 @@ func (a *app) settingsPage(c *ui.Context) {
 					openDevTools()
 				}
 			})
-			// 退出应用：走 App.Quit，退出时的清理（系统代理、托盘）由 OnWillQuit 处理。
-			ui.Row(c).Height(rowHeight).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(0, 16).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("settings.quit")).Grow(1).FontSize(13)
-				if ui.Button(c, tr("settings.quit.button")).FontSize(13).Clicked() {
-					mygo.App.Quit()
-				}
-			})
 			// 检查更新：状态文本 + 按钮（检查 / 立即更新）。
 			ui.Row(c).Height(rowHeight).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("settings.update")).Grow(1).FontSize(13)
-				ui.Text(c, a.updateStatus).TextColor(t.TextMuted).FontSize(13)
+				ui.Text(c, a.updateStatusText()).TextColor(t.TextMuted).FontSize(13)
 				ui.Box(c).Width(8)
 				btnLabel := tr("settings.update.check")
 				if a.updateInfo.Version != "" {
@@ -92,6 +85,13 @@ func (a *app) settingsPage(c *ui.Context) {
 			ui.Row(c).Height(rowHeight).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("settings.version")).Grow(1).FontSize(13)
 				ui.Text(c, Version).TextColor(t.TextMuted).FontSize(13)
+			})
+			// 退出应用：走 App.Quit，退出时的清理（系统代理、托盘）由 OnWillQuit 处理。
+			ui.Row(c).Height(rowHeight).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(0, 16).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tr("settings.quit")).Grow(1).FontSize(13)
+				if ui.Button(c, tr("settings.quit.button")).FontSize(13).Clicked() {
+					mygo.App.Quit()
+				}
 			})
 		})
 	})
@@ -129,24 +129,24 @@ func (a *app) applyAutoStart() {
 		exe, err := os.Executable()
 		if err != nil {
 			log.Printf("autostart: resolve executable: %v", err)
-			a.status = tr("settings.autostart.noPath")
+			a.setStatus("settings.autostart.noPath")
 			return
 		}
 		// 加引号，兼容带空格的路径。
 		if err := setAutoStart(exe); err != nil {
 			log.Printf("autostart: enable: %v", err)
-			a.status = trf("settings.autostart.enableFail", err.Error())
+			a.setStatus("settings.autostart.enableFail", err.Error())
 			return
 		}
-		a.status = tr("settings.autostart.on")
+		a.setStatus("settings.autostart.on")
 		return
 	}
 	if err := setAutoStart(""); err != nil {
 		log.Printf("autostart: disable: %v", err)
-		a.status = trf("settings.autostart.disableFail", err.Error())
+		a.setStatus("settings.autostart.disableFail", err.Error())
 		return
 	}
-	a.status = tr("settings.autostart.off")
+	a.setStatus("settings.autostart.off")
 }
 
 // setAutoStart 开启（command 非空）或关闭（command 空）开机自启。

@@ -10,7 +10,7 @@ import (
 )
 
 func (a *app) subscriptionPage(c *ui.Context) {
-	ui.Scroll(c).Fill().Padding(0, 12, 20, 12).Gap(14).Children(func() {
+	ui.Scroll(c).Fill().Padding(12, 10, 20, 10).Gap(10).Children(func() {
 		card(c, tr("sub.add.title"), func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.TextInput(c, &a.subName).Placeholder(tr("sub.name")).Width(150).FontSize(12)
@@ -24,7 +24,7 @@ func (a *app) subscriptionPage(c *ui.Context) {
 
 		card(c, tr("sub.list.title"), func() {
 			// 每张卡片是一份独立配置；本地配置永远排在第一位。
-			ui.Row(c).Wrap().Gap(12).Children(func() {
+			ui.Row(c).Wrap().Gap(10).Children(func() {
 				a.profileCard(c, localProfile, profile{Name: localProfile})
 				for _, p := range a.profiles.Profiles {
 					a.profileCard(c, p.Name, p)
@@ -39,7 +39,7 @@ func (a *app) profileCard(c *ui.Context, name string, p profile) {
 	t := c.Theme()
 	active := a.profiles.Active == name || (a.profiles.Active == "" && name == localProfile)
 
-	bg := t.Surface
+	bg := cardBackground(t)
 	fg := t.Text
 	muted := t.TextMuted
 	tagBg := t.SurfaceHover
@@ -140,40 +140,40 @@ func (a *app) addSubscription() {
 	name := strings.TrimSpace(a.subName)
 	subURL := strings.TrimSpace(a.subURL)
 	if name == "" || subURL == "" {
-		a.status = tr("sub.nameRequired")
+		a.setStatus("sub.nameRequired")
 		return
 	}
 	if name == localProfile || name == tr("sub.local") {
-		a.status = trf("sub.nameExists", name)
+		a.setStatus("sub.nameExists", name)
 		return
 	}
 	interval, _ := strconv.Atoi(a.subInterval)
 	go func() {
 		p, data, err := downloadProfile(name, subURL, interval)
 		if err != nil {
-			updateUI(func() { a.status = trf("sub.downloadFail", err.Error()) })
+			updateUI(func() { a.setStatus("sub.downloadFail", err.Error()) })
 			return
 		}
 		store := loadProfiles()
 		if _, exists := findProfile(store, name); exists {
-			updateUI(func() { a.status = trf("sub.nameExists", name) })
+			updateUI(func() { a.setStatus("sub.nameExists", name) })
 			return
 		}
 		p.File = profileFileName(name, subURL)
 		if err := saveProfileFile(p, data); err != nil {
-			updateUI(func() { a.status = trf("sub.downloadFail", err.Error()) })
+			updateUI(func() { a.setStatus("sub.downloadFail", err.Error()) })
 			return
 		}
 		store.Profiles = append(store.Profiles, p)
 		if err := saveProfiles(store); err != nil {
 			deleteProfileFile(p)
-			updateUI(func() { a.status = trf("sub.downloadFail", err.Error()) })
+			updateUI(func() { a.setStatus("sub.downloadFail", err.Error()) })
 			return
 		}
 		updateUI(func() {
 			a.profiles = loadProfiles()
 			a.subName, a.subURL, a.subInterval = "", "", ""
-			a.status = tr("sub.added")
+			a.setStatus("sub.added")
 			a.refresh()
 		})
 	}()
@@ -182,11 +182,11 @@ func (a *app) addSubscription() {
 // switchProfile 用指定档案启动 meow。force=true 时即使档案已选中也重启（用于刷新后应用）。
 func (a *app) switchProfile(name string, force bool) {
 	if a.proc == nil {
-		a.status = tr("sub.noProc")
+		a.setStatus("sub.noProc")
 		return
 	}
 	if !force && a.profiles.Active == name {
-		a.status = tr("sub.alreadyActive")
+		a.setStatus("sub.alreadyActive")
 		return
 	}
 	configPath, err := configPathFor(a.profiles, name)
@@ -196,7 +196,7 @@ func (a *app) switchProfile(name string, force bool) {
 		}
 	}
 	if err != nil {
-		a.status = trf("sub.switchFail", err.Error())
+		a.setStatus("sub.switchFail", err.Error())
 		return
 	}
 	go func() {
@@ -204,13 +204,13 @@ func (a *app) switchProfile(name string, force bool) {
 		_ = msg
 		updateUI(func() {
 			if err != nil {
-				a.status = trf("sub.switchFail", err.Error())
+				a.setStatus("sub.switchFail", err.Error())
 				return
 			}
 			store := loadProfiles()
 			store.Active = name
 			if err := saveProfiles(store); err != nil {
-				a.status = trf("sub.switchFail", err.Error())
+				a.setStatus("sub.switchFail", err.Error())
 				return
 			}
 			a.profiles = loadProfiles()
@@ -221,7 +221,7 @@ func (a *app) switchProfile(name string, force bool) {
 			// 让在途的批量测速结果失效，并允许再次点击一键测速。
 			a.batchRun++
 			a.batchTesting = false
-			a.status = trf("sub.switched", profileDisplayName(name))
+			a.setStatus("sub.switched", profileDisplayName(name))
 			a.refresh()
 		})
 	}()
@@ -231,18 +231,18 @@ func (a *app) refreshSubscription(name string) {
 	store := loadProfiles()
 	p, ok := findProfile(store, name)
 	if !ok {
-		a.status = trf("sub.notFound", name)
+		a.setStatus("sub.notFound", name)
 		return
 	}
 	go func() {
 		updated, data, err := downloadProfile(p.Name, p.URL, p.Interval)
 		if err != nil {
-			updateUI(func() { a.status = trf("sub.downloadFail", err.Error()) })
+			updateUI(func() { a.setStatus("sub.downloadFail", err.Error()) })
 			return
 		}
 		updated.File = p.File
 		if err := saveProfileFile(updated, data); err != nil {
-			updateUI(func() { a.status = trf("sub.downloadFail", err.Error()) })
+			updateUI(func() { a.setStatus("sub.downloadFail", err.Error()) })
 			return
 		}
 		for i := range store.Profiles {
@@ -251,13 +251,13 @@ func (a *app) refreshSubscription(name string) {
 			}
 		}
 		if err := saveProfiles(store); err != nil {
-			updateUI(func() { a.status = tr("sub.saveFail") })
+			updateUI(func() { a.setStatus("sub.saveFail") })
 			return
 		}
 		wasActive := store.Active == name
 		updateUI(func() {
 			a.profiles = loadProfiles()
-			a.status = tr("sub.refreshed")
+			a.setStatus("sub.refreshed")
 			if wasActive {
 				// 当前正在用的档案更新后立刻重启，让新内容生效。
 				a.switchProfile(name, true)
@@ -272,7 +272,7 @@ func (a *app) deleteSubscription(name string) {
 	store := loadProfiles()
 	p, ok := findProfile(store, name)
 	if !ok {
-		a.status = trf("sub.notFound", name)
+		a.setStatus("sub.notFound", name)
 		return
 	}
 	wasActive := store.Active == name
@@ -287,12 +287,12 @@ func (a *app) deleteSubscription(name string) {
 		store.Active = localProfile
 	}
 	if err := saveProfiles(store); err != nil {
-		a.status = tr("sub.saveFail")
+		a.setStatus("sub.saveFail")
 		return
 	}
 	updateUI(func() {
 		a.profiles = loadProfiles()
-		a.status = trf("sub.deleted", name)
+		a.setStatus("sub.deleted", name)
 		if wasActive {
 			a.switchProfile(localProfile, true)
 		} else {
