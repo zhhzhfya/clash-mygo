@@ -4,9 +4,35 @@ import (
 	"net/http"
 	"net/url"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows/registry"
 )
+
+const (
+	// SHChangeNotify 事件与标志，见 shell32 文档。
+	shcneAssocChanged = 0x08000000
+	shcneUpdateItem   = 0x00000002
+	shcnfIDList       = 0x00000000
+	shcnfPathW        = 0x00000005
+)
+
+var (
+	shell32DLL         = syscall.NewLazyDLL("shell32.dll")
+	procSHChangeNotify = shell32DLL.NewProc("SHChangeNotify")
+)
+
+// notifyShellIconRefresh 通知 Explorer exe 已更新，强制刷新图标缓存。
+// 只替换磁盘上的 exe 不够：桌面快捷方式按路径缓存图标，
+// 不广播变更的话会一直显示旧版本图标，直到用户手动重启 Explorer。
+func notifyShellIconRefresh(exe string) {
+	if p, err := syscall.UTF16PtrFromString(exe); err == nil {
+		// 精确更新 exe 这一项。
+		procSHChangeNotify.Call(shcneUpdateItem, shcnfPathW, uintptr(unsafe.Pointer(p)), 0)
+	}
+	// 广播关联变更，顺带清掉桌面/开始菜单快捷方式的图标缓存。
+	procSHChangeNotify.Call(shcneAssocChanged, shcnfIDList, 0, 0)
+}
 
 // 更新器进程隐藏窗口，和 meow 内核启动方式一致。
 var syscallSysProcAttr = syscall.SysProcAttr{HideWindow: true}

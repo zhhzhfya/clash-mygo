@@ -451,6 +451,10 @@ func runUpdater(args []string) error {
 		return fmt.Errorf("updater: replace files: %w", err)
 	}
 
+	// 刷新 Explorer 图标缓存：桌面快捷方式按 exe 路径缓存图标，
+	// 不通知的话升级后仍显示旧图标。
+	notifyShellIconRefresh(exe)
+
 	// 拉起新版本。
 	cmd := exec.Command(exe)
 	cmd.Dir = appDir
