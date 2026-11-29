@@ -55,6 +55,7 @@ var (
 
 type app struct {
 	router       *ui.Router
+	tray         *mygo.Tray // 系统托盘，按系统代理状态切换图标
 	sidebarWidth float32
 	client       *meowClient
 	proc         *meowProcess

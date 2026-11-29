@@ -83,6 +83,7 @@ func (a *app) applySystemProxy() {
 	}
 	// 只有写入成功才算真正“由 MeowGo 开启”，退出时才负责关闭它。
 	a.systemProxyOwned = a.systemProxy
+	a.syncTrayIcon()
 	if a.systemProxy {
 		a.setStatus("overview.systemProxy.on")
 	} else {
@@ -102,4 +103,5 @@ func (a *app) closeSystemProxyOnQuit() {
 	}
 	a.systemProxyOwned = false
 	a.systemProxy = false
+	a.syncTrayIcon()
 }

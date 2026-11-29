@@ -264,3 +264,24 @@ func TestKernelConfigFields(t *testing.T) {
 		t.Errorf("skip-auth-prefixes not parsed: %+v", cfg.SkipAuthPrefixes)
 	}
 }
+
+func TestAppOnIconBytes(t *testing.T) {
+	off := appIconBytes(32)
+	on := appOnIconBytes(32)
+	if len(off) == 0 || len(on) == 0 {
+		t.Fatal("托盘图标生成失败")
+	}
+	if bytes.Equal(off, on) {
+		t.Error("系统代理开启/关闭的图标相同，未使用 app-on.png")
+	}
+	img, err := png.Decode(bytes.NewReader(on))
+	if err != nil {
+		t.Fatalf("app-on 图标解码失败: %v", err)
+	}
+	if img.Bounds().Dx() != 32 || img.Bounds().Dy() != 32 {
+		t.Errorf("图标尺寸 = %dx%d, want 32x32", img.Bounds().Dx(), img.Bounds().Dy())
+	}
+	// 托盘尚未创建时不能 panic。
+	a := &app{systemProxy: true}
+	a.syncTrayIcon()
+}
