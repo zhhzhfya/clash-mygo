@@ -43,13 +43,17 @@ func (a *app) groupPage(c *ui.Context) {
 				}
 			})
 			ui.Text(c, tr("group.members")).TextColor(t.TextMuted).FontSize(12)
-			ui.Scroll(c).Height(110).Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					for i, name := range a.proxyNames {
-						ui.Checkbox(c, &a.proxyChecked[i], name).FontSize(12)
-					}
+			// 成员区加边框和圆角，和卡片内容区分开；高度放大到 180，能显示更多行。
+			ui.Scroll(c).Height(180).Padding(8, 8, 8, 8).Radius(8).
+				Background(cardBackground(t)).Border(1, t.Border).Children(func() {
+					// 每项固定宽度 + 自动换行：一行排多个节点，列表高度缩到原来的几分之一，
+					// 滚动条变大、滑动更稳。不用动态列数，避免窗口拖动时列数在临界点横跳。
+					ui.Row(c).Wrap().Gap(6).Children(func() {
+						for i, name := range a.proxyNames {
+							ui.Checkbox(c, &a.proxyChecked[i], name).FontSize(12).Width(150)
+						}
+					})
 				})
-			})
 		})
 
 		card(c, tr("group.list.title"), func() {

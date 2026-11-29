@@ -33,24 +33,22 @@ func (a *app) proxyNode(c *ui.Context, group proxyGroup, name string) {
 	selectable := group.Type == "select"
 	selected := selectable && name == group.Now
 
+	// 选中态和侧栏导航卡统一用方案 B：浅蓝底 + 淡蓝边 + 蓝字。
 	bg := cardBackground(t)
 	fg := t.Text
 	muted := t.TextMuted
-	// udp 标签底色 / 测试按钮 hover 底色：蓝底卡片上用半透明黑（白字对比更清晰、框更明显），
-	// 白色卡片上用主题浅灰。
+	border := t.Border
 	chipBg := t.SurfaceHover
 	if selected {
-		bg = t.Accent
-		fg = t.AccentText
-		muted = t.AccentText
-		chipBg = ui.RGBA(0, 0, 0, 0.20)
+		bg = t.Accent.Alpha(0.10)
+		fg = t.Accent
+		muted = t.Accent
+		border = t.Accent.Alpha(0.35)
+		chipBg = t.Accent.Alpha(0.18)
 	}
 
-	cardBtn := ui.ButtonBase(c).Label(name).Width(180).Padding(6, 10).Radius(10).Background(bg).Cursor(ui.CursorPointer)
-	// 未选中项用描边区分边界，选中项已是蓝底无需边框。
-	if !selected {
-		cardBtn = cardBtn.Border(1, t.Border)
-	}
+	cardBtn := ui.ButtonBase(c).Label(name).Width(180).Padding(6, 10).Radius(10).Background(bg).
+		Border(1, border).Cursor(ui.CursorPointer)
 	cardBtn.Children(func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			ui.Text(c, name).SingleLine().TextColor(fg)
@@ -90,27 +88,17 @@ func (a *app) proxyNode(c *ui.Context, group proxyGroup, name string) {
 						ui.Text(c, tr("proxy.testing")).FontSize(13).TextColor(muted)
 					})
 				case info.Delay > 0:
+					// 浅蓝底上保留绿(快)/橙(慢)语义色，比染成蓝/白更易读。
 					delayColor := t.Success
 					if info.Delay >= 500 {
 						delayColor = t.Warning
 					}
-					if selected {
-						delayColor = t.AccentText // 蓝底上用白字保证可读
-					}
 					delayBtn(fmt.Sprint(info.Delay), delayColor)
 				case a.failedProxies[name]:
 					// 测速失败（超时/不可达）显式标红，和"从未测过"区分开。
-					timeoutColor := t.Danger
-					if selected {
-						timeoutColor = t.AccentText
-					}
-					delayBtn(tr("proxy.timeout"), timeoutColor)
+					delayBtn(tr("proxy.timeout"), t.Danger)
 				default:
-					testColor := t.Accent
-					if selected {
-						testColor = t.AccentText
-					}
-					delayBtn(tr("proxy.test"), testColor)
+					delayBtn(tr("proxy.test"), t.Accent)
 				}
 			})
 		})
@@ -224,6 +212,27 @@ func smallIconButton(c *ui.Context, t *ui.Theme, label string, icon *ui.SVG, fn 
 	}
 	if b.Children(func() {
 		ui.Icon(c, icon).FontSize(12).TextColor(t.TextMuted)
+	}).Clicked() {
+		fn()
+	}
+}
+
+// smallDangerIconButton 是轻量危险图标按钮：平时透明底 + 灰色图标，
+// hover 红底 + 白图标（和标题栏关闭按钮同一套配色）。用于删除/断开等操作。
+func smallDangerIconButton(c *ui.Context, t *ui.Theme, label string, icon *ui.SVG, fn func()) {
+	b := ui.ButtonBase(c).Label(label).Width(24).Height(24).Center().Radius(999).Cursor(ui.CursorPointer)
+	hovered := b.Hovered()
+	if hovered {
+		b.Background(t.Danger)
+	} else {
+		b.Background(ui.Color{})
+	}
+	fg := t.TextMuted
+	if hovered {
+		fg = ui.RGB(255, 255, 255)
+	}
+	if b.Children(func() {
+		ui.Icon(c, icon).FontSize(11).TextColor(fg)
 	}).Clicked() {
 		fn()
 	}

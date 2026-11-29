@@ -43,6 +43,11 @@ var (
 	iconZap       = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>`)
 	iconChevronUp = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>`)
 	iconChevronDn = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`)
+	iconEye       = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`)
+	// 内核（CPU 芯片）图标。
+	iconKernel = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>`)
+	// 内核页「应用」圆形按钮的对勾图标。
+	iconCheck = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg>`)
 
 	// 左侧标题栏应用图标：从内嵌 icon.png 解码一次，避免每帧重复解码。
 	appIconSource, _ = ui.DecodeImage(appIconBytes(48))
@@ -53,6 +58,7 @@ type app struct {
 	sidebarWidth float32
 	client       *meowClient
 	proc         *meowProcess
+	configPath   string // 当前内核加载的 YAML 绝对路径，供内核设置改写后重载
 
 	secret     string
 	status     string
@@ -61,13 +67,27 @@ type app struct {
 	connected  bool   // meow API 是否连通，决定状态栏圆点是绿色还是灰色
 	memText    string // 左侧栏底部显示的内存占用，如 "356.9 MB"
 
-	cfg       meowConfig
-	connCount int
-	traffic   trafficData
-	groups    []proxyGroup
-	proxies   map[string]proxyInfo
-	profiles  profileStore // 独立配置档案（本地配置 + 各订阅）
-	rules     []meowRule
+	cfg         meowConfig
+	connCount   int
+	connections []connectionInfo // 当前活动连接（每秒刷新）
+	traffic     trafficData
+	trafficUp   []float32 // 侧边栏流量图：每秒采样的上传速率（字节/秒），保留最近 60 点
+	trafficDown []float32 // 侧边栏流量图：每秒采样的下载速率（字节/秒）
+	groups      []proxyGroup
+	proxies     map[string]proxyInfo
+	profiles    profileStore // 独立配置档案（本地配置 + 各订阅）
+	rules       []meowRule
+
+	// 侧栏订阅小卡片 / YAML 查看弹窗
+	subViewOpen    bool
+	subViewContent string
+
+	// 内核设置页：数字/字符串字段用独立缓冲编辑，点「应用」才 PATCH 给内核，
+	// 避免每帧刷新 a.cfg 覆盖正在输入的内容。bool / 下拉字段直接改 a.cfg。
+	kernelMixedPort, kernelSocksPort, kernelHTTPPort string // 端口字符串缓冲，每帧清洗为纯数字
+	kernelBindAddress, kernelSkipAuth, kernelSecret  string // 跳过验证的 IP 段，逗号/换行分隔
+	kernelDirty                                     bool   // 是否有待应用的文本修改
+	kernelYAML                                      string // 当前生效配置的 YAML 缓存，改字段时基于它累积
 
 	// 表单状态
 	subName, subURL, subInterval string
@@ -89,6 +109,13 @@ type app struct {
 	ruleType, rulePayload        string
 	ruleTarget, ruleFilter       string
 	rulePageIndex                int // 规则分页，从 0 开始
+	ruleListState                ui.ListState // 规则表格状态：列宽、滚动位置等，必须持久化
+
+	// 连接页状态
+	connTab, connSort, connPageIndex int
+	connFilter                       string
+	connSortLabel, connSortApplied   string
+	closedConnections                []connectionInfo // 本地记录的已关闭连接（meow 不保留历史）
 
 	// 规则页缓存：MyGo 每帧重建 UI，1 万条规则不能每帧重新过滤/排序。
 	rulesVersion    uint64
@@ -212,7 +239,7 @@ func (a *app) refresh() {
 	c := a.client
 	go func() {
 		var cfg meowConfig
-		var connCount int
+		var conns []connectionInfo
 		var tr trafficData
 		var groups []proxyGroup
 		var proxies map[string]proxyInfo
@@ -224,10 +251,10 @@ func (a *app) refresh() {
 		} else {
 			cfg = v
 		}
-		if v, err := c.connectionCount(); err != nil {
+		if v, err := c.connections(); err != nil {
 			errs = append(errs, "connections: "+err.Error())
 		} else {
-			connCount = v
+			conns = v
 		}
 		if v, err := c.traffic(); err != nil {
 			errs = append(errs, "traffic: "+err.Error())
@@ -251,7 +278,8 @@ func (a *app) refresh() {
 		}
 
 		updateUI(func() {
-			a.cfg, a.connCount, a.traffic = cfg, connCount, tr
+			a.cfg, a.connections, a.traffic = cfg, conns, tr
+			a.connCount = len(conns)
 			a.groups, a.rules = groups, rules
 			a.mergeMeasuredDelay(proxies)
 			a.proxies = proxies
@@ -307,6 +335,30 @@ func (a *app) runAction(fn func(c *meowClient) error, okMsg string) {
 	}()
 }
 
+// startConnectionsTicker 每秒拉取活动连接，驱动连接页和侧栏连接卡片数字。
+// 规则页有上万行，刷新时跳过 Invalidate（数据照常更新），避免内存暴涨。
+func (a *app) startConnectionsTicker() {
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			conns, err := a.client.connections()
+			if err != nil {
+				continue
+			}
+			mygo.RunOnMain(func() {
+				a.connections = conns
+				a.connCount = len(conns)
+				if a.router.Path() != "/rule" {
+					for _, w := range mygo.Windows() {
+						w.Invalidate()
+					}
+				}
+			})
+		}
+	}()
+}
+
 func (a *app) startTrafficTicker() {
 	go func() {
 		ticker := time.NewTicker(time.Second)
@@ -316,14 +368,17 @@ func (a *app) startTrafficTicker() {
 			if err != nil {
 				continue
 			}
-			// 只有概览页显示 traffic；其他页面静默存值，不触发整棵树重绘。
-			// 规则页有上万行，每秒重绘会累积大量临时节点，是内存暴涨的主因。
+			// 侧边栏流量图每秒都要采样；概览页数字和图表都依赖它。
+			// 规则页有上万行，不因流量变化触发整棵树重绘（内存暴涨主因），
+			// 但数据照常入缓冲，切回其它页时图表就是最新的。
 			mygo.RunOnMain(func() {
-				if a.traffic == tr {
+				a.pushTrafficSample(tr)
+				// 缓冲未填满时也要重绘，让曲线逐点长出来；填满后只在数值变化时刷新。
+				if a.traffic == tr && len(a.trafficUp) >= trafficHistorySize {
 					return
 				}
 				a.traffic = tr
-				if a.router.Path() == "/overview" {
+				if a.router.Path() != "/rule" {
 					for _, w := range mygo.Windows() {
 						w.Invalidate()
 					}
@@ -374,24 +429,23 @@ func (a *app) view(c *ui.Context) {
 		a.titleBar(c)
 
 		// 中间：Split 占满标题栏与状态栏之间的剩余高度。
+		// MyGo Split 自身只保证拖到 40 DIP；这里钳到 200，避免三段模式按钮的文字被挤成省略号。
 		ui.Split(c, &a.sidebarWidth, func() {
-			ui.Column(c).Fill().Children(func() {
-				page := a.router.Path()
-				ui.Sidebar(c, &page, func() {
-					// 侧栏项：小手光标 + 加大上下 padding 让每项更高。
-					item := func(id string, icon *ui.SVG, label string) {
-						ui.SidebarItem(c, id, icon, label).Cursor(ui.CursorPointer).Padding(10, t.Space(2))
-					}
-					item("/overview", iconOverview, tr("nav.overview"))
-					item("/proxy", iconProxy, tr("nav.proxy"))
-					item("/subscription", iconSub, tr("nav.subscription"))
-					item("/group", iconGroup, tr("nav.group"))
-					item("/rule", iconRule, tr("nav.rule"))
-					item("/settings", iconSetting, tr("nav.settings"))
-				}).Padding(t.Space(2.5), t.Space(2.5), t.Space(2.5), t.Space(2.5)).Fill().OnChange(func() {
-					a.router.Push(page)
-					a.refresh()
-				})
+			// 左列整列用和 Sidebar 一致的灰底，卡片外围才不会露出窗口白底。
+			// 原侧栏导航项已全部改造成下方的小卡片，这里不再渲染 Sidebar。
+			ui.Column(c).Fill().Background(t.Surface).Children(func() {
+				// 侧边栏小卡片：模式切换、系统代理开关、当前订阅。
+				a.sidebarProxyModeCard(c)
+				a.sidebarSystemProxyCard(c)
+				a.sidebarSubscriptionCard(c)
+				// 替代原侧栏导航项：代理组、分组、规则、设置。
+				a.sidebarNavCard(c, "/proxy", iconProxy, tr("nav.proxyGroup"), false)
+				// 实时流量折线图（标题「连接」并显示活动连接数），紧跟在代理组卡片下面。
+				a.sidebarTrafficChart(c)
+				a.sidebarNavCard(c, "/group", iconGroup, tr("nav.group"), false)
+				a.sidebarNavCard(c, "/rule", iconRule, tr("nav.rule"), false)
+				a.sidebarNavCard(c, "/kernel", iconKernel, tr("nav.kernel"), false)
+				a.sidebarNavCard(c, "/settings", iconSetting, tr("nav.settings"), true)
 			})
 		}, func() {
 			ui.Column(c).Fill().Background(pageBackground(t)).Children(func() {
@@ -412,6 +466,12 @@ func (a *app) view(c *ui.Context) {
 					case r.Match("/rule"):
 						r.Title(tr("nav.rule"))
 						a.rulePage(c)
+					case r.Match("/connections"):
+						r.Title(tr("nav.connections"))
+						a.connectionsPage(c)
+					case r.Match("/kernel"):
+						r.Title(tr("nav.kernel"))
+						a.kernelPage(c)
 					case r.Match("/settings"):
 						r.Title(tr("nav.settings"))
 						a.settingsPage(c)
@@ -420,7 +480,11 @@ func (a *app) view(c *ui.Context) {
 					}
 				}).Fill()
 			})
-		}).Grow(1).SplitReset(200)
+		}).Grow(1).SplitReset(250).OnChange(func() {
+			if a.sidebarWidth < 200 {
+				a.sidebarWidth = 200
+			}
+		})
 
 		// 底部状态栏贯穿左右，仿 VS Code 风格：信息之间用细竖线分隔，
 		// 连接状态前带圆点（连通绿色、断开灰色）。顶部 1px 灰边、背景跟随主题。
@@ -448,6 +512,9 @@ func (a *app) view(c *ui.Context) {
 			ui.Text(c, a.statusText()).TextColor(t.TextMuted).FontSize(12)
 		})
 	})
+
+	// 订阅 YAML 查看弹窗，盖在整个窗口之上。
+	a.profileViewDialog(c)
 }
 
 // titleBar 是贯穿左右的一整条标题栏：左侧应用名，整条可拖动、双击切换最大化，
@@ -476,7 +543,9 @@ func (a *app) titleBar(c *ui.Context) {
 		if a.router.Path() == "/proxy" {
 			ui.Text(c, tr("win.sortBy")).TextColor(t.TextMuted).FontSize(12)
 			ui.Box(c).Width(6)
-			ui.Segmented(c, &a.proxySort, tr("proxy.sort.name"), tr("proxy.sort.delay")).FontSize(12).Label(tr("win.sortBy"))
+			// 用共用分段控件（外观同内置 Segmented，但每个 segment 加小手光标）。
+			sortParts := segmentedWithPointer(c, &a.proxySort, tr("proxy.sort.name"), tr("proxy.sort.delay"))
+			sortParts.Track.FontSize(12).Label(tr("win.sortBy"))
 			ui.Box(c).Width(10)
 		}
 
@@ -593,7 +662,7 @@ func main() {
 
 	a := &app{
 		router:          ui.NewRouter("/overview"),
-		sidebarWidth:    200,
+		sidebarWidth:    250,
 		groupType:       "select",
 		ruleType:        "DOMAIN",
 		ruleTarget:      "DIRECT",
@@ -630,6 +699,7 @@ func main() {
 		_ = saveProfiles(store)
 	}
 
+	a.configPath = configPath
 	// 控制器未运行时用选中的 YAML 拉起内置 meow.exe；退出时只清理自己启动的进程。
 	proc := &meowProcess{}
 	a.proc = proc
@@ -642,6 +712,7 @@ func main() {
 	}
 
 	a.startTrafficTicker()
+	a.startConnectionsTicker()
 	a.startMemoryTicker()
 	mygo.App.WhenReady(func() {
 		w := mygo.NewWindow(mygo.WindowOptions{

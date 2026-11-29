@@ -75,3 +75,60 @@ func TestApplySystemProxySetsOwnershipOnlyOnSuccess(t *testing.T) {
 		t.Error("disabling must clear ownership")
 	}
 }
+
+func TestSyncSystemProxyPort(t *testing.T) {
+	orig := writeSystemProxy
+	defer func() { writeSystemProxy = orig }()
+
+	type call struct {
+		enable bool
+		port   int
+	}
+	var calls []call
+	writeSystemProxy = func(enable bool, port int) error {
+		calls = append(calls, call{enable, port})
+		return nil
+	}
+
+	a := &app{systemProxy: true}
+	// 正常改端口：应重写注册表到新端口
+	if err := a.syncSystemProxyPort(7890, 7891); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0].enable != true || calls[0].port != 7891 {
+		t.Errorf("改端口未同步: %+v", calls)
+	}
+
+	// 端口没变：不重复写
+	calls = nil
+	if err := a.syncSystemProxyPort(7891, 7891); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Errorf("端口没变却写了注册表: %+v", calls)
+	}
+
+	// 系统代理关闭：不动用户的设置
+	a.systemProxy = false
+	if err := a.syncSystemProxyPort(7891, 7892); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Errorf("系统代理关闭却写了注册表: %+v", calls)
+	}
+
+	// 新端口非法：不写
+	a.systemProxy = true
+	if err := a.syncSystemProxyPort(7891, 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Errorf("非法端口却写了注册表: %+v", calls)
+	}
+
+	// 写入失败要把错误传出去
+	writeSystemProxy = func(bool, int) error { return errors.New("denied") }
+	if err := a.syncSystemProxyPort(7891, 7893); err == nil {
+		t.Error("同步失败没有返回错误")
+	}
+}

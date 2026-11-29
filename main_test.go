@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"image/png"
 	"testing"
 	"time"
@@ -45,34 +46,60 @@ func TestPages(t *testing.T) {
 
 	a := &app{
 		router:       ui.NewRouter("/overview"),
-		sidebarWidth: 200,
+		sidebarWidth: 250,
 		groupType:    "select",
 		ruleType:     "DOMAIN",
 		ruleTarget:   "DIRECT",
 		language:     languageOptions[0],
 	}
 	tt := ui.NewTester(a.view, 1100, 760)
-	for _, label := range []string{"概览", "代理", "订阅", "分组", "规则", "设置"} {
+	for _, label := range []string{"概览", "代理", "订阅", "代理组", "分组", "规则", "连接", "内核", "设置"} {
 		if !tt.HasText(label) {
-			t.Errorf("missing sidebar item %q, texts %q", label, tt.Texts())
+			t.Errorf("missing nav label %q, texts %q", label, tt.Texts())
 		}
 	}
-	for _, label := range []string{"模式", "监听端口", "流量"} {
+	for _, label := range []string{"监听端口", "流量"} {
 		if !tt.HasText(label) {
 			t.Errorf("overview missing %q, texts %q", label, tt.Texts())
 		}
 	}
+	// 侧栏模式按钮必须横向排列（三个 segment 同一行、x 递增），不能竖排。
+	if rule, ok := tt.Access("规则"); ok {
+		both := []ui.AccessInfo{rule}
+		for _, label := range []string{"全局", "直连"} {
+			if seg, ok := tt.Access(label); ok {
+				both = append(both, seg)
+			}
+		}
+		if len(both) == 3 {
+			for i := 1; i < len(both); i++ {
+				if both[i].Bounds.X <= both[i-1].Bounds.X || both[i].Bounds.Y != both[i-1].Bounds.Y {
+					t.Errorf("mode segments not in one horizontal row: %+v", both)
+					break
+				}
+			}
+		}
+		// 每个 segment 都应显示小手光标（seg 是 clickable radio，不设 cursor 就会被父级截断）。
+		for _, seg := range both {
+			tt.Move(seg.Bounds.X+seg.Bounds.W/2, seg.Bounds.Y+seg.Bounds.H/2)
+			if cur := tt.Cursor(); cur != ui.CursorPointer {
+				t.Errorf("cursor over %q = %v, want pointer", seg.Name, cur)
+			}
+		}
+	}
+
 	// 自绘标题栏：三个窗口控制按钮可访问。
 	for _, label := range []string{"最小化", "最大化", "关闭"} {
 		if _, ok := tt.Access(label); !ok {
 			t.Errorf("title bar button %q not accessible", label)
 		}
 	}
-	if err := tt.Click("代理"); err != nil {
+	// 流量卡现在跳连接页；代理页改由侧栏「代理组」卡片进入（Label 为路由 id /proxy）。
+	if err := tt.Click("/proxy"); err != nil {
 		t.Fatal(err)
 	}
 	if got := a.router.Path(); got != "/proxy" {
-		t.Errorf("router path %q after clicking 代理", got)
+		t.Errorf("router path %q after clicking 代理组", got)
 	}
 	if !tt.HasText("暂无代理组，请先在“订阅”中添加订阅或在“分组”中创建。") {
 		t.Errorf("proxy page not built, texts %q", tt.Texts())
@@ -91,7 +118,7 @@ func TestPages(t *testing.T) {
 			t.Errorf("proxy node missing %q, texts %q", s, tt.Texts())
 		}
 	}
-	if err := tt.Click("订阅"); err != nil {
+	if err := tt.Click("/subscription"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("本地配置") || !tt.HasText("使用中") {
@@ -106,10 +133,10 @@ func TestPages(t *testing.T) {
 			ProxyCount: 3, RuleCount: 9, LastUpdated: time.Now().Unix(),
 		}},
 	}
-	if err := tt.Click("概览"); err != nil {
+	if err := tt.Click("/overview"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("订阅"); err != nil {
+	if err := tt.Click("/subscription"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("sub-A") || !tt.HasText("远程") {
@@ -122,13 +149,20 @@ func TestPages(t *testing.T) {
 		t.Errorf("status after profile click = %q, want %q", a.status, tr("sub.noProc"))
 	}
 
-	if err := tt.Click("规则"); err != nil {
+	// 注入一条规则，让表格（含表头）真正构建，验证 HeaderCell 自绘表头。
+	a.rules = []meowRule{{Index: 0, Type: "DOMAIN", Payload: "example.com", Proxy: "DIRECT"}}
+	a.rulesVersion++
+	if err := tt.Click("/rule"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("规则 (0)") {
+	if !tt.HasText("规则 (1)") {
 		t.Errorf("rule page not built, texts %q", tt.Texts())
 	}
-	if err := tt.Click("设置"); err != nil {
+	// 表头 Title 留空后靠 HeaderCell 自绘，确认两列表头文字仍在。
+	if !tt.HasText("操作") {
+		t.Errorf("rule table header missing after custom draw, texts %q", tt.Texts())
+	}
+	if err := tt.Click("/settings"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("语言") || !tt.HasText("开机自启") || !tt.HasText("主题") {
@@ -138,5 +172,95 @@ func TestPages(t *testing.T) {
 		if !tt.HasText(label) {
 			t.Errorf("settings page missing theme option %q, texts %q", label, tt.Texts())
 		}
+	}
+
+	// 连接页：侧栏卡片路由 + 真实字段渲染。
+	if err := tt.Click("/connections"); err != nil {
+		t.Fatal(err)
+	}
+	if a.router.Path() != "/connections" {
+		t.Errorf("router path %q after clicking 连接卡片", a.router.Path())
+	}
+	a.connections = []connectionInfo{{
+		ID:       "test-1",
+		Metadata: connectionMeta{Network: "tcp", Type: "Https", SourceIP: "127.0.0.1", Host: "www.youtube.com", DestinationPort: 443},
+		Upload:   12345,
+		Download: 67890,
+		Start:    time.Now().Add(-3 * time.Second).UTC().Format(time.RFC3339),
+		Chains:   []string{"香港 | HKG 6", "✈️ 起飞"},
+		Rule:     "DomainKeyword",
+		RulePayload: "youtube",
+	}}
+	if err := tt.Click("/connections"); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"活动中 1", "127.0.0.1 → www.youtube.com", "Https(TCP)", "香港 | HKG 6", "3 秒前"} {
+		if !tt.HasText(s) {
+			t.Errorf("connections page missing %q, texts %q", s, tt.Texts())
+		}
+	}
+
+	// 内核页：侧栏卡片路由 + 全部 API 可读写字段渲染。
+	a.cfg = meowConfig{
+		Mode: "rule", MixedPort: 7890, SocksPort: 7891, Port: 7892,
+		AllowLAN: true, IPv6: false, BindAddress: "0.0.0.0",
+		LogLevel: "info", UnifiedDelay: true, TCPConcurrent: true,
+		StoreSelected: true, StoreFakeIP: false, FindProcessMode: "strict",
+		SkipAuthPrefixes: []string{"127.0.0.1/32"},
+	}
+	a.kernelDirty = false
+	a.kernelMixedPort = ""
+	if err := tt.Click("/kernel"); err != nil {
+		t.Fatal(err)
+	}
+	if a.router.Path() != "/kernel" {
+		t.Errorf("router path %q after clicking 内核卡片", a.router.Path())
+	}
+	for _, s := range []string{
+		"监听端口", "网络与协议", "存储与日志", "混合端口", "SOCKS 端口", "HTTP 端口",
+		"监听地址", "访问密钥", "允许局域网连接", "IPv6", "TCP 并发",
+		"使用 1-RTT 延迟测试", "流量探测 (Sniffer)", "跳过验证的 IP 段",
+		"存储选择节点", "存储 FakeIP", "禁用 Keep-Alive", "日志等级", "查找进程",
+	} {
+		if !tt.HasText(s) {
+			t.Errorf("kernel page missing %q, texts %q", s, tt.Texts())
+		}
+	}
+	// 端口缓冲应从内核配置同步（不是空、不是占位）。
+	if a.kernelMixedPort != "7890" || a.kernelSocksPort != "7891" || a.kernelHTTPPort != "7892" {
+		t.Errorf("kernel draft not synced: %q / %q / %q", a.kernelMixedPort, a.kernelSocksPort, a.kernelHTTPPort)
+	}
+	if a.kernelSkipAuth != "127.0.0.1/32" {
+		t.Errorf("kernel skip-auth draft = %q", a.kernelSkipAuth)
+	}
+}
+
+// TestKernelConfigFields 确保 meowConfig 覆盖 /configs 实际返回的可读写字段，
+// 防止 API 结构漏字段导致内核页读到零值。
+func TestKernelConfigFields(t *testing.T) {
+	body := `{"mode":"rule","log-level":"info","mixed-port":7890,"socks-port":7891,"port":7890,
+		"redir-port":0,"tproxy-port":0,"external-controller":"127.0.0.1:9090","allow-lan":true,
+		"bind-address":"0.0.0.0","ipv6":false,"unified-delay":false,"sniffing":false,
+		"skip-auth-prefixes":["127.0.0.1/32"],"routing-mark":0,"interface-name":"",
+		"global-ua":"","global-client-fingerprint":"","tcp-concurrent":true,
+		"find-process-mode":"strict","keep-alive-idle":15,"keep-alive-interval":15,
+		"disable-keep-alive":false,"store-selected":true,"store-fake-ip":false,
+		"tun-enable":false,"tun":{"enable":false},
+		"ntp":{"enable":false,"server":"time.apple.com","port":123,"interval":30,"write-to-system":false}}`
+	var cfg meowConfig
+	if err := json.Unmarshal([]byte(body), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MixedPort != 7890 || cfg.SocksPort != 7891 || cfg.Port != 7890 {
+		t.Errorf("ports not parsed: %+v", cfg)
+	}
+	if !cfg.AllowLAN || cfg.BindAddress != "0.0.0.0" || cfg.LogLevel != "info" {
+		t.Errorf("network fields not parsed: %+v", cfg)
+	}
+	if !cfg.TCPConcurrent || !cfg.StoreSelected || cfg.StoreFakeIP || cfg.FindProcessMode != "strict" {
+		t.Errorf("storage/process fields not parsed: %+v", cfg)
+	}
+	if len(cfg.SkipAuthPrefixes) != 1 || cfg.SkipAuthPrefixes[0] != "127.0.0.1/32" {
+		t.Errorf("skip-auth-prefixes not parsed: %+v", cfg.SkipAuthPrefixes)
 	}
 }

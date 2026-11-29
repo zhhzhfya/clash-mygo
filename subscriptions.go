@@ -39,29 +39,27 @@ func (a *app) profileCard(c *ui.Context, name string, p profile) {
 	t := c.Theme()
 	active := a.profiles.Active == name || (a.profiles.Active == "" && name == localProfile)
 
+	// 选中态和侧栏/节点统一用方案 B：浅蓝底 + 淡蓝边 + 蓝字。
 	bg := cardBackground(t)
 	fg := t.Text
 	muted := t.TextMuted
 	tagBg := t.SurfaceHover
 	tagFg := t.TextMuted
 	hoverBg := t.SurfaceHover
+	border := t.Border
 	if active {
-		bg = t.Accent
-		fg = ui.RGB(255, 255, 255)
-		muted = ui.RGB(230, 230, 230)
-		tagBg = ui.RGB(255, 255, 255)
+		bg = t.Accent.Alpha(0.10)
+		fg = t.Accent
+		muted = t.Accent
+		tagBg = t.Accent.Alpha(0.18)
 		tagFg = t.Accent
-		hoverBg = ui.RGB(255, 255, 255)
+		hoverBg = t.Accent.Alpha(0.25)
+		border = t.Accent.Alpha(0.35)
 	}
 
 	btn := ui.ButtonBase(c).Label(trf("sub.card.label", profileDisplayName(name))).
 		Width(240).Height(100).Padding(12, 12).Radius(10).
-		Background(bg).Cursor(ui.CursorPointer)
-	if active {
-		btn = btn.Border(1, t.Accent)
-	} else {
-		btn = btn.Border(1, t.Border)
-	}
+		Background(bg).Border(1, border).Cursor(ui.CursorPointer)
 
 	btn.Children(func() {
 		ui.Column(c).Fill().Gap(8).Children(func() {
@@ -96,14 +94,10 @@ func (a *app) profileCard(c *ui.Context, name string, p profile) {
 						} else {
 							b.Background(ui.Color{})
 						}
-						// 选中卡片是蓝底：平时白字，hover 出现白底后改蓝字保持可读。
-						textColor := fg
-						if active && hovered {
-							textColor = t.Accent
-						}
-						if b.Children(func() {
-							ui.Text(c, label).FontSize(11).TextColor(textColor)
-						}).Clicked() {
+					// 浅蓝底上操作按钮保持蓝色文字即可，hover 只是底色加深。
+					if b.Children(func() {
+						ui.Text(c, label).FontSize(11).TextColor(fg)
+					}).Clicked() {
 							fn()
 						}
 					}
@@ -214,6 +208,8 @@ func (a *app) switchProfile(name string, force bool) {
 				return
 			}
 			a.profiles = loadProfiles()
+			a.configPath = configPath
+			a.kernelYAML = "" // 档案变了，内核 YAML 缓存作废，下次按新档案重建
 			// 换了一份配置，旧节点的测速结果/失败标记不再适用，清掉避免串到新配置。
 			a.measuredDelay = make(map[string]int)
 			a.failedProxies = make(map[string]bool)

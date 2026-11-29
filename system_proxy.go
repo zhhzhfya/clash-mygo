@@ -66,6 +66,15 @@ func refreshWinINet() {
 	_, _, _ = proc.Call(0, 37, 0, 0)
 }
 
+// syncSystemProxyPort 在内核 HTTP 端口变化时同步系统代理地址。
+// 只在系统代理当前开启、且端口确实变化时重写注册表，避免误开用户已关闭的代理。
+func (a *app) syncSystemProxyPort(oldPort, newPort int) error {
+	if !a.systemProxy || oldPort == newPort || newPort <= 0 {
+		return nil
+	}
+	return writeSystemProxy(true, newPort)
+}
+
 func (a *app) applySystemProxy() {
 	if err := writeSystemProxy(a.systemProxy, a.cfg.Port); err != nil {
 		log.Printf("system proxy: %v", err)

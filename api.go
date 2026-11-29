@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -69,16 +70,78 @@ func escaped(s string) string { return url.PathEscape(s) }
 
 // ── 数据结构 ──────────────────────────────────────────────────────
 
+// meowConfig 是 GET /configs 返回的完整内核配置。
+// 字段对应 meow-rs（Mihomo 兼容）通过 REST API 暴露的可读写项；
+// 没被 API 暴露的（如 authentication）只能改 YAML 文件，不在此结构里。
 type meowConfig struct {
-	Mode               string `json:"mode"`
-	MixedPort          int    `json:"mixed-port"`
-	SocksPort          int    `json:"socks-port"`
-	Port               int    `json:"port"`
-	ExternalController string `json:"external-controller"`
+	Mode               string   `json:"mode"`
+	MixedPort          int      `json:"mixed-port"`
+	SocksPort          int      `json:"socks-port"`
+	Port               int      `json:"port"` // HTTP 端口
+	RedirPort          int      `json:"redir-port"`
+	TProxyPort         int      `json:"tproxy-port"`
+	ExternalController string   `json:"external-controller"`
+	AllowLAN           bool     `json:"allow-lan"`
+	BindAddress        string   `json:"bind-address"`
+	IPv6               bool     `json:"ipv6"`
+	LogLevel           string   `json:"log-level"`
+	UnifiedDelay       bool     `json:"unified-delay"`
+	Sniffing           bool     `json:"sniffing"`
+	SkipAuthPrefixes   []string `json:"skip-auth-prefixes"`
+	RoutingMark        int      `json:"routing-mark"`
+	InterfaceName      string   `json:"interface-name"`
+	GlobalUA           string   `json:"global-ua"`
+	GlobalClientFP     string   `json:"global-client-fingerprint"`
+	TCPConcurrent      bool     `json:"tcp-concurrent"`
+	FindProcessMode    string   `json:"find-process-mode"`
+	KeepAliveIdle      int      `json:"keep-alive-idle"`
+	KeepAliveInterval  int      `json:"keep-alive-interval"`
+	DisableKeepAlive   bool     `json:"disable-keep-alive"`
+	StoreSelected      bool     `json:"store-selected"`
+	StoreFakeIP        bool     `json:"store-fake-ip"`
+	TUNEnable          bool     `json:"tun-enable"`
+
+	// Secret 是控制面板口令。meow 的 /configs 会返回它，但改动需要写配置文件并重启内核，
+	// 内核页只读展示，不通过 PATCH 修改。
+	Secret string `json:"secret"`
+}
+
+// connectionMeta 是 meow /connections 返回的元数据。destinationIP 在少数
+// 连接里会是字符串 "None"（无目标 IP，只有域名），所以用 string 而不是 json.RawMessage。
+type connectionMeta struct {
+	Network         string   `json:"network"`
+	Type            string   `json:"type"`
+	SourceIP        string   `json:"sourceIP"`
+	DestinationIP   string   `json:"destinationIP"`
+	SourcePort      int      `json:"sourcePort"`
+	DestinationPort int      `json:"destinationPort"`
+	Host            string   `json:"host"`
+	DNSMode         string   `json:"dnsMode"`
+	Process         string   `json:"process"`
+	ProcessPath     string   `json:"processPath"`
+	SniffHost       string   `json:"sniffHost"`
+	SourceGeoIP     []string `json:"sourceGeoIP"`
+	DestinationGeoIP []string `json:"destinationGeoIP"`
+}
+
+// connectionInfo 是一条活动连接。Start 是 RFC3339 字符串，如 "2026-11-29T10:41:48Z"；
+// Chains 是命中节点链（最后一项通常是策略组，前面是实际节点）。
+type connectionInfo struct {
+	ID          string         `json:"id"`
+	Metadata    connectionMeta `json:"metadata"`
+	Upload      int64          `json:"upload"`
+	Download    int64          `json:"download"`
+	Start       string         `json:"start"`
+	Chains      []string       `json:"chains"`
+	Rule        string         `json:"rule"`
+	RulePayload string         `json:"rulePayload"`
 }
 
 type connectionsData struct {
-	Connections []any `json:"connections"`
+	UploadTotal   int64            `json:"uploadTotal"`
+	DownloadTotal int64            `json:"downloadTotal"`
+	Memory        int64            `json:"memory"`
+	Connections   []connectionInfo `json:"connections"`
 }
 
 type trafficData struct {
@@ -150,6 +213,23 @@ func (c *meowClient) connectionCount() (int, error) {
 	return len(out.Connections), err
 }
 
+// connections 返回全部活动连接详情，供连接页展示。
+func (c *meowClient) connections() ([]connectionInfo, error) {
+	var out connectionsData
+	if err := c.get("/connections", &out); err != nil {
+		return nil, err
+	}
+	return out.Connections, nil
+}
+
+// closeConnection 断开单条连接；id 来自 /connections 的 id 字段。
+func (c *meowClient) closeConnection(id string) error {
+	if id == "" {
+		return fmt.Errorf("empty connection id")
+	}
+	return c.do(http.MethodDelete, "/connections/"+escaped(id), nil, nil, 5*time.Second)
+}
+
 func (c *meowClient) traffic() (trafficData, error) {
 	var out trafficData
 	err := c.get("/traffic", &out)
@@ -182,6 +262,20 @@ func (c *meowClient) rules() ([]meowRule, error) {
 
 func (c *meowClient) setMode(mode string) error {
 	return c.do(http.MethodPatch, "/configs", map[string]string{"mode": mode}, nil, 5*time.Second)
+}
+
+// updateConfig 通过 PATCH /configs 修改一个或多个内核配置项。
+// meow-rs 对支持的字段返回 204；传错的字段名则忽略，所以只传上面结构里确认支持的 key。
+func (c *meowClient) updateConfig(patch map[string]any) error {
+	return c.do(http.MethodPatch, "/configs", patch, nil, 5*time.Second)
+}
+
+// reloadConfig 通过 PUT /configs?force=true 重新加载完整 YAML，用于修改
+// PATCH 不支持的字段（端口、监听地址、IPv6、allow-lan 等）。
+// payload 是整份配置的 base64，force=true 允许改端口（Clash 规范要求优雅关闭旧监听）。
+func (c *meowClient) reloadConfig(yaml string) error {
+	body := map[string]string{"payload": base64.StdEncoding.EncodeToString([]byte(yaml))}
+	return c.do(http.MethodPut, "/configs?force=true", body, nil, 30*time.Second)
 }
 
 func (c *meowClient) saveConfig() error {

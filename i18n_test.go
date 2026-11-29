@@ -151,7 +151,7 @@ func TestLanguageSwitch(t *testing.T) {
 
 	a := &app{
 		router:       ui.NewRouter("/overview"),
-		sidebarWidth: 200,
+		sidebarWidth: 250,
 		groupType:    "select",
 		ruleType:     "DOMAIN",
 		ruleTarget:   "DIRECT",
@@ -162,7 +162,7 @@ func TestLanguageSwitch(t *testing.T) {
 	if !tt.HasText("概览") {
 		t.Errorf("simplified Chinese nav missing, texts %q", tt.Texts())
 	}
-	if !tt.HasText("模式") || !tt.HasText("监听端口") || !tt.HasText("流量") ||
+	if !tt.HasText("监听端口") || !tt.HasText("流量") ||
 		!tt.HasText("规则") || !tt.HasText("全局") || !tt.HasText("直连") ||
 		!tt.HasText("上传") || !tt.HasText("下载") || !tt.HasText("连接数") ||
 		!tt.HasText("SOCKS端口") || !tt.HasText("HTTP端口") || !tt.HasText("API地址") ||
@@ -177,7 +177,7 @@ func TestLanguageSwitch(t *testing.T) {
 	if !ttEng.HasText("Overview") || ttEng.HasText("概览") {
 		t.Errorf("English nav not applied, texts %q", ttEng.Texts())
 	}
-	if !ttEng.HasText("MODE") || !ttEng.HasText("LISTENERS") || !ttEng.HasText("Rule") ||
+	if !ttEng.HasText("LISTENERS") || !ttEng.HasText("Rule") ||
 		!ttEng.HasText("Upload") || !ttEng.HasText("Connections") {
 		t.Errorf("English overview labels missing, texts %q", ttEng.Texts())
 	}

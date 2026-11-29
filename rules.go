@@ -59,7 +59,6 @@ func (a *app) rulePage(c *ui.Context) {
 		})
 
 		card(c, trf("rule.list.title", len(a.rules)), func() {
-			ui.SearchField(c, &a.ruleFilter).Placeholder(tr("rule.filter")).FontSize(12).Padding(0, 0, 10, 0)
 			filter := strings.ToLower(a.ruleFilter)
 			// 过滤结果只在搜索词或数据变化时重算，避免每帧 1 万次字符串格式化。
 			if a.filterApplied != filter || a.filterVersion != a.rulesVersion {
@@ -77,10 +76,7 @@ func (a *app) rulePage(c *ui.Context) {
 				a.filterVersion = a.rulesVersion
 			}
 			filtered := a.filteredRules
-			if len(filtered) == 0 {
-				ui.Text(c, tr("rule.empty")).TextColor(t.TextMuted).FontSize(12)
-				return
-			}
+
 			// 分页：ui.Table 会为每一行建节点，每帧只构建当前页的 100 行。
 			const pageSize = 100
 			pages := (len(filtered) + pageSize - 1) / pageSize
@@ -97,21 +93,44 @@ func (a *app) rulePage(c *ui.Context) {
 			}
 			page := filtered[start:end]
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 8, 0).Children(func() {
-				ui.Text(c, trf("rule.page", a.rulePageIndex+1, pages, len(filtered))).TextColor(t.TextMuted).FontSize(12)
-				if ui.Button(c, tr("rule.prev")).Width(70).FontSize(12).Clicked() && a.rulePageIndex > 0 {
-					a.rulePageIndex--
-				}
-				if ui.Button(c, tr("rule.next")).Width(70).FontSize(12).Clicked() && a.rulePageIndex < pages-1 {
-					a.rulePageIndex++
+			// 搜索框 + 分页合成一行：胶囊搜索框（输入框 138px）→ 页/条数 → 上一页 → 下一页。
+			ui.Row(c).Height(30).AlignItems(ui.Center).Gap(8).Padding(0, 0, 8, 0).Children(func() {
+				// 胶囊搜索框：浅灰底 + 放大镜图标，输入框自身无边框、无蓝色聚焦环。
+				ui.Row(c).Height(30).AlignItems(ui.Center).Gap(4).
+					Background(t.SurfaceHover).Radius(999).Padding(0, 10, 0, 10).Children(func() {
+					ui.Icon(c, iconSearch).FontSize(13).TextColor(t.TextMuted)
+					ui.TextInput(c, &a.ruleFilter).Placeholder(tr("rule.filter")).FontSize(12).
+						Background(ui.Color{}).BorderWidth(0, 0, 0, 0).Padding(0, 0).
+						FocusRingColor(ui.Color{}).Height(30).Width(138)
+				})
+				if len(filtered) > 0 {
+					ui.Text(c, trf("rule.page", a.rulePageIndex+1, pages, len(filtered))).TextColor(t.TextMuted).FontSize(12)
+					if ui.Button(c, tr("rule.prev")).Width(70).FontSize(12).Clicked() && a.rulePageIndex > 0 {
+						a.rulePageIndex--
+					}
+					if ui.Button(c, tr("rule.next")).Width(70).FontSize(12).Clicked() && a.rulePageIndex < pages-1 {
+						a.rulePageIndex++
+					}
 				}
 			})
-			cols := []ui.TableColumn{
-				{Title: "#", Width: 60},
-				{Title: tr("rule.col.rule"), Width: 500},
-				{Title: tr("rule.col.actions"), Width: 150},
+			if len(filtered) == 0 {
+				ui.Text(c, tr("rule.empty")).TextColor(t.TextMuted).FontSize(12)
+				return
 			}
-			ui.Table(c, nil, cols, len(page), func(row, col int) {
+			// 表头文字：ui.Table 内部把 Title 画成粗体(FontWeight 600)，
+			// 这里把 Title 留空，改用 HeaderCell 以常规字重自绘，去掉粗体。
+			titles := []string{"#", tr("rule.col.rule"), tr("rule.col.actions")}
+			cols := []ui.TableColumn{
+				{Title: "", ID: "idx", Width: 60},
+				{Title: "", ID: "rule", Width: 380},
+				{Title: "", ID: "actions", Width: 150},
+			}
+			// 每帧重设回调，让闭包捕获到当前帧的 context/theme/文案；
+			// ListState 本身持久化在 app 上，列宽和滚动位置才不会丢。
+			a.ruleListState.HeaderCell = func(cell ui.Element, col int) {
+				ui.Text(c, titles[col]).SingleLine().FontSize(12).TextColor(t.TextMuted)
+			}
+			ui.Table(c, &a.ruleListState, cols, len(page), func(row, col int) {
 				r := page[row]
 				switch col {
 				case 0:
@@ -119,22 +138,47 @@ func (a *app) rulePage(c *ui.Context) {
 				case 1:
 					ui.Text(c, ruleText(r)).SingleLine().FontSize(12)
 				case 2:
-					ui.Row(c).Gap(6).Children(func() {
+					ui.Row(c).Gap(4).Children(func() {
 						idx := r.Index
-						if ui.Button(c, "↑").Width(28).FontSize(12).Clicked() && idx > 0 {
+						// 上移/下移用轻量图标按钮（灰色 hover），到边界时禁用。
+						ruleMoveButton(c, t, tr("rule.moveUp"), iconChevronUp, idx > 0, func() {
 							a.reorderRule(idx, idx-1)
-						}
-						if ui.Button(c, "↓").Width(28).FontSize(12).Clicked() && idx < len(a.rules)-1 {
+						})
+						ruleMoveButton(c, t, tr("rule.moveDown"), iconChevronDn, idx < len(a.rules)-1, func() {
 							a.reorderRule(idx, idx+1)
-						}
-						if ui.Button(c, "✕").Width(28).FontSize(12).Clicked() {
+						})
+						// 删除用危险图标按钮（红色 hover）。
+						smallDangerIconButton(c, t, tr("rule.delete"), iconClose, func() {
 							a.deleteRule(idx)
-						}
+						})
 					})
 				}
 			}).Grow(1)
 		})
 	})
+}
+
+// ruleMoveButton 是规则行的上移/下移图标按钮：平时透明底 + 灰色箭头，hover 灰底；
+// 到边界（第一行不能再上移、末行不能再下移）时禁用，图标变淡且不响应点击。
+func ruleMoveButton(c *ui.Context, t *ui.Theme, label string, icon *ui.SVG, enabled bool, fn func()) {
+	b := ui.ButtonBase(c).Label(label).Width(24).Height(24).Center().Radius(999).Cursor(ui.CursorPointer)
+	if !enabled {
+		b.Cursor(ui.CursorDefault)
+	}
+	if b.Hovered() && enabled {
+		b.Background(t.SurfaceHover)
+	} else {
+		b.Background(ui.Color{})
+	}
+	fg := t.TextMuted
+	if !enabled {
+		fg = ui.RGBA(0, 0, 0, 0.2)
+	}
+	if b.Children(func() {
+		ui.Icon(c, icon).FontSize(11).TextColor(fg)
+	}).Clicked() && enabled {
+		fn()
+	}
 }
 
 func (a *app) addRule() {
