@@ -3,11 +3,14 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -144,5 +147,46 @@ func TestExtractZipSkipsUnsafePaths(t *testing.T) {
 	// zip slip 文件必须没有逃到 dest 外面。
 	if _, err := os.Stat(filepath.Join(filepath.Dir(dest), "evil.exe")); !os.IsNotExist(err) {
 		t.Fatal("unsafe path escaped extraction dir")
+	}
+}
+
+func TestDownloadAssetProgress(t *testing.T) {
+	payload := bytes.Repeat([]byte("a"), 300<<10) // 300KB，确保触发至少一次 100ms 节流
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	var lastDone, lastTotal int64
+	var lastSpeed float64
+	calls := 0
+	data, err := downloadAsset(srv.Client(), srv.URL, func(done, total int64, speed float64) {
+		calls++
+		lastDone, lastTotal, lastSpeed = done, total, speed
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, payload) {
+		t.Errorf("下载内容不一致: 得到 %d 字节，期望 %d", len(data), len(payload))
+	}
+	if calls == 0 {
+		t.Fatal("下载没有触发进度回调")
+	}
+	if lastDone != int64(len(payload)) || lastTotal != int64(len(payload)) {
+		t.Errorf("最后一次进度 done=%d total=%d, want %d/%d", lastDone, lastTotal, len(payload), len(payload))
+	}
+	if lastSpeed <= 0 {
+		t.Errorf("速度应大于 0，得到 %g", lastSpeed)
+	}
+}
+
+func TestSpeedOf(t *testing.T) {
+	if got := speedOf(1024, 0); got != 0 {
+		t.Errorf("零耗时速度 = %g, want 0", got)
+	}
+	if got := speedOf(2048, 2*time.Second); got != 1024 {
+		t.Errorf("速度 = %g, want 1024", got)
 	}
 }

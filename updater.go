@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -183,8 +184,13 @@ func checkUpdate(current string) (updateInfo, bool, error) {
 	return info, true, nil
 }
 
+// downloadProgress 在下载过程中周期性回调：done/total 为字节数，speed 为每秒字节数。
+// total 为 -1 表示服务器没给 Content-Length。
+type downloadProgress func(done, total int64, speed float64)
+
 // downloadAsset 下载一个 release asset。API 端点需要 Accept: application/octet-stream。
-func downloadAsset(client *http.Client, url string) ([]byte, error) {
+// 改为流式读取并每 100ms 回调一次进度，避免 20MB 的 zip 下载时界面毫无反馈。
+func downloadAsset(client *http.Client, url string, onProgress downloadProgress) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -199,7 +205,47 @@ func downloadAsset(client *http.Client, url string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 128<<20))
+
+	total := resp.ContentLength
+	var out bytes.Buffer
+	if total > 0 && total <= 128<<20 {
+		out.Grow(int(total))
+	}
+	buf := make([]byte, 64<<10)
+	start := time.Now()
+	last := start
+	var done int64
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			out.Write(buf[:n])
+			done += int64(n)
+			now := time.Now()
+			if onProgress != nil && now.Sub(last) >= 100*time.Millisecond {
+				onProgress(done, total, speedOf(done, now.Sub(start)))
+				last = now
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return nil, readErr
+		}
+	}
+	// 下载完成补一次 100%，让进度条走满。
+	if onProgress != nil {
+		onProgress(done, total, speedOf(done, time.Since(start)))
+	}
+	return out.Bytes(), nil
+}
+
+func speedOf(done int64, elapsed time.Duration) float64 {
+	secs := elapsed.Seconds()
+	if secs <= 0 {
+		return 0
+	}
+	return float64(done) / secs
 }
 
 // checksumFor 从 checksums.txt 中找出指定文件名的 sha256。
@@ -289,9 +335,10 @@ func extractZip(data []byte, dest string) (int, error) {
 }
 
 // prepareUpdate 下载、校验、解压新版本到暂存目录，返回该目录。
-func prepareUpdate(info updateInfo) (string, error) {
+// 校验文件很小，进度只跟 zip 有关；校验/解压阶段保持进度条满格，避免回退到 0。
+func prepareUpdate(info updateInfo, onProgress downloadProgress) (string, error) {
 	client := newUpdateClient()
-	sumData, err := downloadAsset(client, info.SumURL)
+	sumData, err := downloadAsset(client, info.SumURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("download checksums: %w", err)
 	}
@@ -299,7 +346,7 @@ func prepareUpdate(info updateInfo) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	zipData, err := downloadAsset(client, info.ZipURL)
+	zipData, err := downloadAsset(client, info.ZipURL, onProgress)
 	if err != nil {
 		return "", fmt.Errorf("download zip: %w", err)
 	}
@@ -481,8 +528,8 @@ func waitForProcessExit(pid int, timeout time.Duration) {
 
 // applyUpdate 供 UI 调用：检查 → 下载校验 → 启动更新器 → 退出主程序。
 // 返回错误信息；成功时调用方应立即退出（更新器会拉起新版本）。
-func applyUpdate(info updateInfo) error {
-	stage, err := prepareUpdate(info)
+func applyUpdate(info updateInfo, onProgress downloadProgress) error {
+	stage, err := prepareUpdate(info, onProgress)
 	if err != nil {
 		return err
 	}

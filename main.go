@@ -141,6 +141,8 @@ type app struct {
 	updateStatusArgs []any      // updateStatus 的格式化参数
 	updateInfo       updateInfo // 检查到的新版本信息
 	updateBusy       bool       // 防止重复点击更新
+	updateProgress   float64    // zip 下载进度 0~1，配合设置页进度条
+	updateSpeed      string     // 当前下载速度文案，如 "1.2 MB/s"
 }
 
 // setStatus 记录状态文案的 i18n key 和参数；切换语言后状态栏会按新语言重新渲染。

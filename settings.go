@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -67,8 +68,18 @@ func (a *app) settingsPage(c *ui.Context) {
 			// 检查更新：状态文本 + 按钮（检查 / 立即更新）。
 			ui.Row(c).Height(rowHeight).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("settings.update")).Grow(1).FontSize(13)
-				ui.Text(c, a.updateStatusText()).TextColor(t.TextMuted).FontSize(13)
-				ui.Box(c).Width(8)
+				// 下载 zip 时显示进度条、百分比和实时速度，让人看得出在下载。
+				if a.updateProgress > 0 {
+					ui.Progress(c, a.updateProgress).Width(100).Height(6)
+					ui.Box(c).Width(8)
+					ui.Text(c, fmt.Sprintf("%d%%", int(a.updateProgress*100))).TextColor(t.TextMuted).FontSize(12)
+					ui.Box(c).Width(8)
+					ui.Text(c, a.updateSpeed).TextColor(t.TextMuted).FontSize(12)
+					ui.Box(c).Width(8)
+				} else {
+					ui.Text(c, a.updateStatusText()).TextColor(t.TextMuted).FontSize(13)
+					ui.Box(c).Width(8)
+				}
 				btnLabel := tr("settings.update.check")
 				if a.updateInfo.Version != "" {
 					btnLabel = trf("settings.update.install")
