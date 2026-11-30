@@ -14,7 +14,7 @@ import (
 //go:embed resources/app.png
 var appIconPNG []byte
 
-//go:embed resources/app-on.png
+//go:embed resources/app_on.png
 var appOnIconPNG []byte
 
 // scaledIconPNG 把内嵌图标缩放到 size×size，返回 PNG 字节。
@@ -37,22 +37,26 @@ func scaledIconPNG(src []byte, size int) []byte {
 	return buf.Bytes()
 }
 
-// appIconBytes 是系统代理关闭时的普通图标。
+// appIconBytes 是系统代理关闭时的普通图标（也是窗口/任务栏图标）。
 func appIconBytes(size int) []byte { return scaledIconPNG(appIconPNG, size) }
 
-// appOnIconBytes 是系统代理开启时的图标。
+// appOnIconBytes 是系统代理开启时的托盘图标（resources/app_on.png）。
 func appOnIconBytes(size int) []byte { return scaledIconPNG(appOnIconPNG, size) }
 
-// syncTrayIcon 按当前系统代理状态切换托盘图标：开启用 app-on，关闭用普通图标。
+// trayIconBytes 返回当前系统代理状态下应显示的托盘图标。
+func (a *app) trayIconBytes() []byte {
+	if a.systemProxy {
+		return appOnIconBytes(32)
+	}
+	return appIconBytes(32)
+}
+
+// syncTrayIcon 按系统代理状态切换托盘图标：开启用 app_on.png，关闭用 app.png。
 func (a *app) syncTrayIcon() {
 	if a.tray == nil {
 		return // 托盘尚未创建（测试或启动早期）
 	}
-	icon := appIconBytes(32)
-	if a.systemProxy {
-		icon = appOnIconBytes(32)
-	}
-	if err := a.tray.SetIcon(icon, false); err != nil {
+	if err := a.tray.SetIcon(a.trayIconBytes(), false); err != nil {
 		log.Printf("tray icon: %v", err)
 	}
 }
@@ -67,30 +71,96 @@ func (a *app) showWindow() {
 	}
 }
 
-// setUpTray 创建系统托盘图标和右键菜单：
-// 显示应用 / 设置… / 分隔线 / 退出（文案均由语言包提供）。
-func (a *app) setUpTray() {
-	icon := appIconBytes(32)
-	if a.systemProxy {
-		icon = appOnIconBytes(32)
+// buildTrayMenu 按当前状态生成托盘右键菜单：
+// 显示应用 / 设置… / 分隔线 / 系统代理 / 虚拟网卡 / 分隔线 / 订阅配置子菜单 / 分隔线 / 退出。
+// 系统代理和虚拟网卡是复选框项，订阅是单选组，当前档案会打勾。
+func (a *app) buildTrayMenu() *mygo.Menu {
+	active := a.profiles.Active
+	if active == "" {
+		active = localProfile
 	}
+
+	profileItems := []*mygo.MenuItem{{
+		ID:      "tray.profile." + localProfile,
+		Label:   profileDisplayName(localProfile),
+		Type:    mygo.MenuItemRadio,
+		Checked: active == localProfile,
+		Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.switchProfile(localProfile, false)
+		},
+	}}
+	for _, p := range a.profiles.Profiles {
+		name := p.Name
+		profileItems = append(profileItems, &mygo.MenuItem{
+			ID:      "tray.profile." + name,
+			Label:   profileDisplayName(name),
+			Type:    mygo.MenuItemRadio,
+			Checked: active == name,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.switchProfile(name, false)
+			},
+		})
+	}
+
+	return mygo.NewMenu([]*mygo.MenuItem{
+		{Label: tr("tray.show"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showWindow()
+		}},
+		{Label: tr("tray.settings"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.router.Push("/settings")
+			a.showWindow()
+		}},
+		mygo.Separator(),
+		{
+			ID:      "tray.systemProxy",
+			Label:   tr("tray.systemProxy"),
+			Type:    mygo.MenuItemCheckbox,
+			Checked: a.systemProxy,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.systemProxy = !a.systemProxy
+				a.applySystemProxy()
+				a.syncTrayMenu()
+			},
+		},
+		{
+			ID:      "tray.tun",
+			Label:   tr("tray.tun"),
+			Type:    mygo.MenuItemCheckbox,
+			Checked: a.tunEnabled,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.applyTUNEnable(!a.tunEnabled)
+			},
+		},
+		mygo.Separator(),
+		{
+			ID:      "tray.subscriptions",
+			Label:   tr("tray.subscriptions"),
+			Type:    mygo.MenuItemSubmenu,
+			Submenu: profileItems,
+		},
+		mygo.Separator(),
+		{Label: tr("tray.quit"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			mygo.App.Quit()
+		}},
+	})
+}
+
+// syncTrayMenu 重建并替换托盘菜单，让勾选状态与订阅列表跟随界面变化。
+// MyGo 只刷新应用/窗口菜单，托盘菜单必须显式 SetMenu，所以这里不能直接改 item 字段。
+func (a *app) syncTrayMenu() {
+	if a.tray == nil {
+		return // 测试或托盘创建前
+	}
+	a.tray.SetMenu(a.buildTrayMenu())
+}
+
+// setUpTray 创建系统托盘图标和右键菜单，并接管左键点击。
+func (a *app) setUpTray() {
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID:      appID,
-		Icon:    icon,
+		Icon:    a.trayIconBytes(),
 		ToolTip: appDisplayName,
-		Menu: mygo.NewMenu([]*mygo.MenuItem{
-			{Label: tr("tray.show"), Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.showWindow()
-			}},
-			{Label: tr("tray.settings"), Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.router.Push("/settings")
-				a.showWindow()
-			}},
-			mygo.Separator(),
-			{Label: tr("tray.quit"), Click: func(*mygo.MenuItem, *mygo.Window) {
-				mygo.App.Quit()
-			}},
-		}),
+		Menu:    a.buildTrayMenu(),
 	})
 	if err != nil {
 		log.Printf("tray: %v", err)

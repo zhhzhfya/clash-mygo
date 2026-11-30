@@ -48,6 +48,7 @@ func (a *app) settingsPage(c *ui.Context) {
 				if lang.Changed() {
 					currentLang = langFromLabel(a.language)
 					savePrefs(a.language, a.autoStart, a.theme)
+					a.syncTrayMenu()
 				}
 			})
 			// 开机自启

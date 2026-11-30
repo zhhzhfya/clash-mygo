@@ -2,6 +2,26 @@ package main
 
 import "testing"
 
+func TestCurrentProxyGroup(t *testing.T) {
+	groups := []proxyGroup{
+		{Name: "延迟组", Type: "url-test", Now: "延迟节点"},
+		{Name: "主组", Type: "select", Now: "当前节点"},
+		{Name: "备用组", Type: "select", Now: "备用节点"},
+	}
+	g, ok := currentProxyGroup(groups)
+	if !ok || g.Name != "主组" || g.Now != "当前节点" {
+		t.Fatalf("currentProxyGroup = %+v, %v; want 主组/当前节点", g, ok)
+	}
+	// 没有 select 组时退回任意有当前节点的组。
+	g, ok = currentProxyGroup(groups[:1])
+	if !ok || g.Now != "延迟节点" {
+		t.Fatalf("fallback currentProxyGroup = %+v, %v; want 延迟节点", g, ok)
+	}
+	if _, ok := currentProxyGroup(nil); ok {
+		t.Error("empty groups should not report a current group")
+	}
+}
+
 // 用户场景：测出某节点延迟后，切换选中节点让 meow 把 delay 清零，
 // refresh 用本地缓存回填，速度不应变回"测试"。
 func TestMergeMeasuredDelayRestoresAfterSwitch(t *testing.T) {

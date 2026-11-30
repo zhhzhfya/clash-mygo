@@ -49,8 +49,8 @@ func TestTranslation(t *testing.T) {
 		{langSimplified, "overview.upload", "上传"},
 		{langEnglish, "overview.download", "Download"},
 		{langSimplified, "overview.connections", "连接数"},
-		{langSimplified, "overview.systemProxy", "启用系统代理"},
-		{langEnglish, "overview.systemProxy", "Enable system proxy"},
+		{langSimplified, "overview.systemProxy", "系统代理"},
+		{langEnglish, "overview.systemProxy", "System proxy"},
 		{langTraditional, "overview.systemProxy.on", "已啟用系統代理"},
 		{langSimplified, "settings.theme", "主题"},
 		{langSimplified, "settings.theme.light", "浅色"},
@@ -109,6 +109,9 @@ func TestTranslation(t *testing.T) {
 		// 托盘右键菜单：三语齐全。
 		{langSimplified, "tray.show", "显示 ClashMyGo"},
 		{langEnglish, "tray.show", "Show ClashMyGo"},
+		{langSimplified, "tray.systemProxy", "系统代理"},
+		{langEnglish, "tray.tun", "TUN"},
+		{langTraditional, "tray.subscriptions", "訂閱設定"},
 		{langSimplified, "tray.quit", "退出"},
 		{langEnglish, "tray.quit", "Quit"},
 		{langTraditional, "tray.quit", "結束"},
@@ -166,7 +169,7 @@ func TestLanguageSwitch(t *testing.T) {
 		!tt.HasText("规则") || !tt.HasText("全局") || !tt.HasText("直连") ||
 		!tt.HasText("上传") || !tt.HasText("下载") || !tt.HasText("连接数") ||
 		!tt.HasText("SOCKS端口") || !tt.HasText("HTTP端口") || !tt.HasText("API地址") ||
-		!tt.HasText("启用系统代理") {
+		!tt.HasText("系统代理") {
 		t.Errorf("simplified Chinese overview labels missing, texts %q", tt.Texts())
 	}
 

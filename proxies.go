@@ -13,6 +13,22 @@ import (
 // 并发太高会打爆 meow 和测速目标站，太低则 80+ 节点要等很久，5 是折中值。
 const batchTestConcurrency = 5
 
+// currentProxyGroup 返回侧栏要展示的代理组：优先第一个有当前节点的 select 组
+// （订阅里通常是顶层的「起飞」这类主组），没有则退回任意有当前节点的组。
+func currentProxyGroup(groups []proxyGroup) (proxyGroup, bool) {
+	for _, g := range groups {
+		if g.Type == "select" && g.Now != "" {
+			return g, true
+		}
+	}
+	for _, g := range groups {
+		if g.Now != "" {
+			return g, true
+		}
+	}
+	return proxyGroup{}, false
+}
+
 func (a *app) proxyPage(c *ui.Context) {
 	t := c.Theme()
 	ui.Scroll(c).Fill().Padding(12, 10, 20, 10).Gap(10).Children(func() {

@@ -10,18 +10,32 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// 托盘图标应是合法 PNG，且尺寸为 32×32。
+// 托盘图标应是合法 PNG，且系统代理开/关使用两张不同的图。
 func TestTrayIcon(t *testing.T) {
-	b := appIconBytes(32)
-	if len(b) == 0 {
-		t.Fatal("appIconBytes returned empty")
+	off := appIconBytes(32)
+	on := appOnIconBytes(32)
+	if len(off) == 0 || len(on) == 0 {
+		t.Fatal("tray icon bytes empty")
 	}
-	img, err := png.Decode(bytes.NewReader(b))
-	if err != nil {
-		t.Fatalf("tray icon is not a valid PNG: %v", err)
+	if bytes.Equal(off, on) {
+		t.Error("system proxy on/off tray icons are identical")
 	}
-	if w, h := img.Bounds().Dx(), img.Bounds().Dy(); w != 32 || h != 32 {
-		t.Errorf("tray icon size = %dx%d, want 32x32", w, h)
+	for name, b := range map[string][]byte{"off": off, "on": on} {
+		img, err := png.Decode(bytes.NewReader(b))
+		if err != nil {
+			t.Fatalf("%s tray icon is not a valid PNG: %v", name, err)
+		}
+		if w, h := img.Bounds().Dx(), img.Bounds().Dy(); w != 32 || h != 32 {
+			t.Errorf("%s tray icon size = %dx%d, want 32x32", name, w, h)
+		}
+	}
+	a := &app{systemProxy: true}
+	if !bytes.Equal(a.trayIconBytes(), on) {
+		t.Error("enabled system proxy must use app_on.png")
+	}
+	a.systemProxy = false
+	if !bytes.Equal(a.trayIconBytes(), off) {
+		t.Error("disabled system proxy must use app.png")
 	}
 	// 窗口/任务栏图标应是合法 PNG，且尺寸为 256×256。
 	wb := appIconBytes(256)
@@ -53,7 +67,7 @@ func TestPages(t *testing.T) {
 		language:     languageOptions[0],
 	}
 	tt := ui.NewTester(a.view, 1100, 760)
-	for _, label := range []string{"概览", "代理", "订阅", "代理组", "分组", "规则", "连接", "内核", "设置"} {
+	for _, label := range []string{"概览", "代理", "订阅", "代理组", "分组", "规则", "连接", "内核", "虚拟网卡", "设置"} {
 		if !tt.HasText(label) {
 			t.Errorf("missing nav label %q, texts %q", label, tt.Texts())
 		}
@@ -88,6 +102,23 @@ func TestPages(t *testing.T) {
 		}
 	}
 
+	// 系统代理与虚拟网卡两张开关卡应在同一行并排，且各自能放下标签与 Switch。
+	proxyCard, proxyOK := tt.Access("/overview")
+	tunCard, tunOK := tt.Access("/tun")
+	if !proxyOK || !tunOK {
+		t.Errorf("switch cards not accessible: system=%v tun=%v, texts %q", proxyOK, tunOK, tt.Texts())
+	} else {
+		if proxyCard.Bounds.Y != tunCard.Bounds.Y {
+			t.Errorf("switch cards not in one row: system %+v, tun %+v", proxyCard.Bounds, tunCard.Bounds)
+		}
+		if proxyCard.Bounds.X >= tunCard.Bounds.X {
+			t.Errorf("switch cards not side by side: system %+v, tun %+v", proxyCard.Bounds, tunCard.Bounds)
+		}
+		if proxyCard.Bounds.W < 80 || tunCard.Bounds.W < 80 {
+			t.Errorf("switch cards too narrow: system %.1f, tun %.1f", proxyCard.Bounds.W, tunCard.Bounds.W)
+		}
+	}
+
 	// 自绘标题栏：三个窗口控制按钮可访问。
 	for _, label := range []string{"最小化", "最大化", "关闭"} {
 		if _, ok := tt.Access(label); !ok {
@@ -116,6 +147,37 @@ func TestPages(t *testing.T) {
 	for _, s := range []string{"节点 A", "URLTest", "udp", "84"} {
 		if !tt.HasText(s) {
 			t.Errorf("proxy node missing %q, texts %q", s, tt.Texts())
+		}
+	}
+	// 侧栏代理组卡片的当前节点应贴右边缘，和「代理组」标题同一行。
+	card, cardOK := tt.Access("/proxy")
+	now, nowOK := tt.Access("sidebarProxyGroupNow")
+	if !cardOK || !nowOK {
+		t.Errorf("sidebar proxy group now not accessible: card=%v now=%v, texts %q", cardOK, nowOK, tt.Texts())
+	} else {
+		cardRight := card.Bounds.X + card.Bounds.W
+		nowRight := now.Bounds.X + now.Bounds.W
+		if nowRight < cardRight-24 || nowRight > cardRight-4 {
+			t.Errorf("current node not right-aligned: node right %.1f, card right %.1f", nowRight, cardRight)
+		}
+		if now.Bounds.Y != card.Bounds.Y {
+			// 允许不同字号带来的微小基线差异，用中心点比较更稳。
+			nowMid, cardMid := now.Bounds.Y+now.Bounds.H/2, card.Bounds.Y+card.Bounds.H/2
+			if nowMid-cardMid > 4 || cardMid-nowMid > 4 {
+				t.Errorf("current node not on the same row: node %+v, card %+v", now.Bounds, card.Bounds)
+			}
+		}
+	}
+	// 侧栏「虚拟网卡」卡片应进入 TUN 页，并列出 meow-rs 支持的字段。
+	if err := tt.Click("/tun"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.router.Path(); got != "/tun" {
+		t.Errorf("router path %q after clicking 虚拟网卡", got)
+	}
+	for _, s := range []string{"启用虚拟网卡", "Tun 网卡名称", "自动设置全局路由", "自动选择流量出口接口", "MTU", "DNS 劫持"} {
+		if !tt.HasText(s) {
+			t.Errorf("TUN page missing %q, texts %q", s, tt.Texts())
 		}
 	}
 	if err := tt.Click("/subscription"); err != nil {
@@ -182,13 +244,13 @@ func TestPages(t *testing.T) {
 		t.Errorf("router path %q after clicking 连接卡片", a.router.Path())
 	}
 	a.connections = []connectionInfo{{
-		ID:       "test-1",
-		Metadata: connectionMeta{Network: "tcp", Type: "Https", SourceIP: "127.0.0.1", Host: "www.youtube.com", DestinationPort: 443},
-		Upload:   12345,
-		Download: 67890,
-		Start:    time.Now().Add(-3 * time.Second).UTC().Format(time.RFC3339),
-		Chains:   []string{"香港 | HKG 6", "✈️ 起飞"},
-		Rule:     "DomainKeyword",
+		ID:          "test-1",
+		Metadata:    connectionMeta{Network: "tcp", Type: "Https", SourceIP: "127.0.0.1", Host: "www.youtube.com", DestinationPort: 443},
+		Upload:      12345,
+		Download:    67890,
+		Start:       time.Now().Add(-3 * time.Second).UTC().Format(time.RFC3339),
+		Chains:      []string{"香港 | HKG 6", "✈️ 起飞"},
+		Rule:        "DomainKeyword",
 		RulePayload: "youtube",
 	}}
 	if err := tt.Click("/connections"); err != nil {
@@ -263,25 +325,4 @@ func TestKernelConfigFields(t *testing.T) {
 	if len(cfg.SkipAuthPrefixes) != 1 || cfg.SkipAuthPrefixes[0] != "127.0.0.1/32" {
 		t.Errorf("skip-auth-prefixes not parsed: %+v", cfg.SkipAuthPrefixes)
 	}
-}
-
-func TestAppOnIconBytes(t *testing.T) {
-	off := appIconBytes(32)
-	on := appOnIconBytes(32)
-	if len(off) == 0 || len(on) == 0 {
-		t.Fatal("托盘图标生成失败")
-	}
-	if bytes.Equal(off, on) {
-		t.Error("系统代理开启/关闭的图标相同，未使用 app-on.png")
-	}
-	img, err := png.Decode(bytes.NewReader(on))
-	if err != nil {
-		t.Fatalf("app-on 图标解码失败: %v", err)
-	}
-	if img.Bounds().Dx() != 32 || img.Bounds().Dy() != 32 {
-		t.Errorf("图标尺寸 = %dx%d, want 32x32", img.Bounds().Dx(), img.Bounds().Dy())
-	}
-	// 托盘尚未创建时不能 panic。
-	a := &app{systemProxy: true}
-	a.syncTrayIcon()
 }

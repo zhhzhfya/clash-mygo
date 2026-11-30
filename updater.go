@@ -222,7 +222,13 @@ func downloadAsset(client *http.Client, url string, onProgress downloadProgress)
 			done += int64(n)
 			now := time.Now()
 			if onProgress != nil && now.Sub(last) >= 100*time.Millisecond {
-				onProgress(done, total, speedOf(done, now.Sub(start)))
+				// Windows 上本地回环下载极快时，Sub 可能落到同一时钟tick 返回 0，
+				// 给一个最小 1ns 避免速度显示成 0。
+				elapsed := now.Sub(start)
+				if elapsed <= 0 {
+					elapsed = time.Nanosecond
+				}
+				onProgress(done, total, speedOf(done, elapsed))
 				last = now
 			}
 		}
@@ -235,7 +241,11 @@ func downloadAsset(client *http.Client, url string, onProgress downloadProgress)
 	}
 	// 下载完成补一次 100%，让进度条走满。
 	if onProgress != nil {
-		onProgress(done, total, speedOf(done, time.Since(start)))
+		elapsed := time.Since(start)
+		if elapsed <= 0 {
+			elapsed = time.Nanosecond
+		}
+		onProgress(done, total, speedOf(done, elapsed))
 	}
 	return out.Bytes(), nil
 }

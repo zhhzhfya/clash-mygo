@@ -104,23 +104,42 @@ type meowConfig struct {
 	// Secret 是控制面板口令。meow 的 /configs 会返回它，但改动需要写配置文件并重启内核，
 	// 内核页只读展示，不通过 PATCH 修改。
 	Secret string `json:"secret"`
+
+	// TUN / 虚拟网卡配置。meow-rs 的 GET /configs 会把 tun.enable 报为运行状态，
+	// 其余字段回显已提交的 tun: 配置；PATCH /configs 只接受 tun 对象，不接受 tun-enable。
+	TUN tunFields `json:"tun"`
+}
+
+// tunFields 对应 meow-rs 的 tun: 配置段。AutoRoute 用 any 接收，
+// 因为它既可能是 bool（true/false），也可能是字符串（fake-ip / global）。
+type tunFields struct {
+	Enable            bool     `json:"enable"`
+	Device            string   `json:"device"`
+	MTU               int      `json:"mtu"`
+	AutoRoute         any      `json:"auto-route"`
+	OutboundInterface string   `json:"outbound-interface"`
+	DNSHijack         []string `json:"dns-hijack"`
+	Stack             string   `json:"stack"`
+	Inet4Address      string   `json:"inet4-address"`
+	Inet6Address      string   `json:"inet6-address"`
+	UDPTimeout        int      `json:"udp-timeout"`
 }
 
 // connectionMeta 是 meow /connections 返回的元数据。destinationIP 在少数
 // 连接里会是字符串 "None"（无目标 IP，只有域名），所以用 string 而不是 json.RawMessage。
 type connectionMeta struct {
-	Network         string   `json:"network"`
-	Type            string   `json:"type"`
-	SourceIP        string   `json:"sourceIP"`
-	DestinationIP   string   `json:"destinationIP"`
-	SourcePort      int      `json:"sourcePort"`
-	DestinationPort int      `json:"destinationPort"`
-	Host            string   `json:"host"`
-	DNSMode         string   `json:"dnsMode"`
-	Process         string   `json:"process"`
-	ProcessPath     string   `json:"processPath"`
-	SniffHost       string   `json:"sniffHost"`
-	SourceGeoIP     []string `json:"sourceGeoIP"`
+	Network          string   `json:"network"`
+	Type             string   `json:"type"`
+	SourceIP         string   `json:"sourceIP"`
+	DestinationIP    string   `json:"destinationIP"`
+	SourcePort       int      `json:"sourcePort"`
+	DestinationPort  int      `json:"destinationPort"`
+	Host             string   `json:"host"`
+	DNSMode          string   `json:"dnsMode"`
+	Process          string   `json:"process"`
+	ProcessPath      string   `json:"processPath"`
+	SniffHost        string   `json:"sniffHost"`
+	SourceGeoIP      []string `json:"sourceGeoIP"`
 	DestinationGeoIP []string `json:"destinationGeoIP"`
 }
 
@@ -270,6 +289,13 @@ func (c *meowClient) updateConfig(patch map[string]any) error {
 	return c.do(http.MethodPatch, "/configs", patch, nil, 5*time.Second)
 }
 
+// updateTUN 通过 PATCH /configs 的 tun 对象修改虚拟网卡配置。
+// meow-rs 会合并字段并热更新 TUN listener（stop → spawn），不需要重启进程；
+// tun-enable 只是 GET 响应里的运行状态，不是可写字段。
+func (c *meowClient) updateTUN(fields map[string]any) error {
+	return c.do(http.MethodPatch, "/configs", map[string]any{"tun": fields}, nil, 10*time.Second)
+}
+
 // reloadConfig 通过 PUT /configs?force=true 重新加载完整 YAML，用于修改
 // PATCH 不支持的字段（端口、监听地址、IPv6、allow-lan 等）。
 // payload 是整份配置的 base64，force=true 允许改端口（Clash 规范要求优雅关闭旧监听）。
@@ -278,6 +304,8 @@ func (c *meowClient) reloadConfig(yaml string) error {
 	return c.do(http.MethodPut, "/configs?force=true", body, nil, 30*time.Second)
 }
 
+// saveConfig 把当前运行配置写回磁盘。PATCH 只改运行时状态，
+// TUN 设置改完后调一次，才能让配置在内核重启后仍然保留。
 func (c *meowClient) saveConfig() error {
 	return c.do(http.MethodPost, "/api/config/save", nil, nil, 5*time.Second)
 }

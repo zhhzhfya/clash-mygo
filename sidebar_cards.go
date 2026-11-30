@@ -109,6 +109,39 @@ func (a *app) sidebarNavCard(c *ui.Context, id string, icon *ui.SVG, label strin
 	})
 }
 
+// sidebarProxyGroupCard 是代理组入口卡片：单行显示图标、标题和当前选中的节点。
+// 点击卡片任意空白处跳到代理页；选中/hover 配色与其余导航卡一致。
+func (a *app) sidebarProxyGroupCard(c *ui.Context) {
+	t := c.Theme()
+	selected := a.sidebarActive("/proxy")
+	ui.Row(c).FillWidth().Padding(8, 8, 0, 8).Children(func() {
+		card := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(10, 12).
+			Label("/proxy").
+			Radius(10).
+			BorderWidth(1, 1, 1, 1).
+			Cursor(ui.CursorPointer)
+		bg, border := sidebarCardNavStyle(t, selected, card.Hovered())
+		card.Background(bg).BorderColor(border)
+		if card.Clicked() {
+			a.router.Push("/proxy")
+			a.refresh()
+		}
+		card.Children(func() {
+			fg := sidebarNavTextColor(t, selected, t.Text)
+			ui.Icon(c, iconProxy).FontSize(16).TextColor(fg)
+			ui.Text(c, tr("nav.proxyGroup")).TextColor(fg)
+			if g, ok := currentProxyGroup(a.groups); ok {
+				// 右侧容器 Grow + Justify(End)，让节点名贴卡片右边缘；名称过长时在容器内单行截断。
+				ui.Row(c).Grow(1).Justify(ui.End).Children(func() {
+					ui.Text(c, g.Now).FontSize(11).Label("sidebarProxyGroupNow").
+						TextColor(sidebarNavTextColor(t, selected, t.TextMuted)).
+						SingleLine()
+				})
+			}
+		})
+	})
+}
+
 // sidebarProxyModeCard 是代理模式小卡片：规则 / 全局 / 直连，和概览页共用同一套 meow API。
 func (a *app) sidebarProxyModeCard(c *ui.Context) {
 	sidebarCard(c, func() {
@@ -135,30 +168,64 @@ func (a *app) sidebarProxyModeCard(c *ui.Context) {
 	})
 }
 
+// sidebarSwitchCards 把「系统代理」和「虚拟网卡」两张开关卡排在侧栏同一行。
+// 默认 250px 侧栏里两卡等宽；内边距压到 8px，中文标签和 Switch 都能放下，
+// 更长的语言文案由 Text 单行截断，不会把 Switch 挤出去。
+func (a *app) sidebarSwitchCards(c *ui.Context) {
+	ui.Row(c).FillWidth().Padding(8, 8, 0, 8).Gap(8).Children(func() {
+		a.sidebarSystemProxyCard(c)
+		a.sidebarTunCard(c)
+	})
+}
+
 // sidebarSystemProxyCard 是系统代理开关小卡片，和概览页共用 a.systemProxy / applySystemProxy。
 // 用方案 B 浅蓝底选中态：浅蓝底上 Switch 的蓝轨道仍能看清，不像实心蓝底那样被吞掉。
 func (a *app) sidebarSystemProxyCard(c *ui.Context) {
 	t := c.Theme()
 	selected := a.sidebarActive("/overview")
-	ui.Row(c).FillWidth().Padding(8, 8, 0, 8).Children(func() {
-		card := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(10, 12).
-			Label("/overview").
-			Radius(10).
-			BorderWidth(1, 1, 1, 1).
-			Cursor(ui.CursorPointer)
-		bg, border := sidebarCardNavStyle(t, selected, card.Hovered())
-		card.Background(bg).BorderColor(border)
-		// Switch 自己消费点击，不会冒泡到这里。
-		if card.Clicked() {
-			a.router.Push("/overview")
-			a.refresh()
+	card := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(6).Padding(8, 8).
+		Label("/overview").
+		Radius(10).
+		BorderWidth(1, 1, 1, 1).
+		Cursor(ui.CursorPointer)
+	bg, border := sidebarCardNavStyle(t, selected, card.Hovered())
+	card.Background(bg).BorderColor(border)
+	// Switch 自己消费点击，不会冒泡到这里。
+	if card.Clicked() {
+		a.router.Push("/overview")
+		a.refresh()
+	}
+	card.Children(func() {
+		ui.Text(c, tr("overview.systemProxy")).Grow(1).FontSize(12).SingleLine().
+			TextColor(sidebarNavTextColor(t, selected, t.Text))
+		if ui.Switch(c, &a.systemProxy).Cursor(ui.CursorPointer).Shrink(0).Changed() {
+			a.applySystemProxy()
 		}
-		card.Children(func() {
-			ui.Text(c, tr("overview.systemProxy")).Grow(1).
-				TextColor(sidebarNavTextColor(t, selected, t.Text))
-			if ui.Switch(c, &a.systemProxy).Cursor(ui.CursorPointer).Changed() {
-				a.applySystemProxy()
-			}
-		})
+	})
+}
+
+// sidebarTunCard 是虚拟网卡（TUN）开关小卡片，和系统代理卡同款样式。
+// 点卡片空白处进入 /tun 设置页，点 Switch 只切换内核 TUN 开关。
+func (a *app) sidebarTunCard(c *ui.Context) {
+	t := c.Theme()
+	selected := a.sidebarActive("/tun")
+	card := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(6).Padding(8, 8).
+		Label("/tun").
+		Radius(10).
+		BorderWidth(1, 1, 1, 1).
+		Cursor(ui.CursorPointer)
+	bg, border := sidebarCardNavStyle(t, selected, card.Hovered())
+	card.Background(bg).BorderColor(border)
+	// Switch 自己消费点击，不会冒泡到这里。
+	if card.Clicked() {
+		a.router.Push("/tun")
+		a.refresh()
+	}
+	card.Children(func() {
+		ui.Text(c, tr("nav.tun")).Grow(1).FontSize(12).SingleLine().
+			TextColor(sidebarNavTextColor(t, selected, t.Text))
+		if ui.Switch(c, &a.tunEnabled).Cursor(ui.CursorPointer).Shrink(0).Changed() {
+			a.applyTUNEnable(a.tunEnabled)
+		}
 	})
 }

@@ -87,8 +87,8 @@ type app struct {
 	// 避免每帧刷新 a.cfg 覆盖正在输入的内容。bool / 下拉字段直接改 a.cfg。
 	kernelMixedPort, kernelSocksPort, kernelHTTPPort string // 端口字符串缓冲，每帧清洗为纯数字
 	kernelBindAddress, kernelSkipAuth, kernelSecret  string // 跳过验证的 IP 段，逗号/换行分隔
-	kernelDirty                                     bool   // 是否有待应用的文本修改
-	kernelYAML                                      string // 当前生效配置的 YAML 缓存，改字段时基于它累积
+	kernelDirty                                      bool   // 是否有待应用的文本修改
+	kernelYAML                                       string // 当前生效配置的 YAML 缓存，改字段时基于它累积
 
 	// 表单状态
 	subName, subURL, subInterval string
@@ -109,7 +109,7 @@ type app struct {
 	groupCollapsed               map[string]bool   // 每个代理组是否折叠
 	ruleType, rulePayload        string
 	ruleTarget, ruleFilter       string
-	rulePageIndex                int // 规则分页，从 0 开始
+	rulePageIndex                int          // 规则分页，从 0 开始
 	ruleListState                ui.ListState // 规则表格状态：列宽、滚动位置等，必须持久化
 
 	// 连接页状态
@@ -131,9 +131,19 @@ type app struct {
 	// 设置页
 	language         string // 界面语言
 	autoStart        bool   // 开机自启
-	systemProxy      bool   // 系统代理开关（概览页）
+	systemProxy      bool   // 系统代理开关（侧栏小卡片）
 	systemProxyOwned bool   // 系统代理是否由 MeowGo 开启（退出时只关自己开过的）
 	theme            string // 外观主题：light / dark / system
+
+	// 虚拟网卡（TUN）侧栏开关与设置页缓冲
+	tunEnabled       bool
+	tunAutoRoute     bool
+	tunAutoInterface bool
+	tunDirty         bool
+	tunDevice        string
+	tunMTU           string
+	tunDNSHijack     string
+	tunInterface     string
 
 	// 应用内更新
 	updateStatus     string     // 更新检查结果 / 下载进度
@@ -282,12 +292,17 @@ func (a *app) refresh() {
 
 		updateUI(func() {
 			a.cfg, a.connections, a.traffic = cfg, conns, tr
+			if !a.tunDirty {
+				a.tunEnabled = a.cfg.TUNEnable
+			}
 			a.connCount = len(conns)
 			a.groups, a.rules = groups, rules
 			a.mergeMeasuredDelay(proxies)
 			a.proxies = proxies
 			// 订阅档案由 MeowGo 自己管理，不再依赖 meow 的 /api/subscriptions（它会合并进主配置）。
 			a.profiles = loadProfiles()
+			// 托盘菜单的开关勾选与订阅列表跟随刷新同步。
+			a.syncTrayMenu()
 			// 数据变了就让规则页的过滤/目标缓存失效。
 			a.rulesVersion++
 			a.connected = len(errs) == 0
@@ -437,12 +452,12 @@ func (a *app) view(c *ui.Context) {
 			// 左列整列用和 Sidebar 一致的灰底，卡片外围才不会露出窗口白底。
 			// 原侧栏导航项已全部改造成下方的小卡片，这里不再渲染 Sidebar。
 			ui.Column(c).Fill().Background(t.Surface).Children(func() {
-				// 侧边栏小卡片：模式切换、系统代理开关、当前订阅。
+				// 侧边栏小卡片：模式切换、系统代理 / 虚拟网卡（同一行）、当前订阅。
 				a.sidebarProxyModeCard(c)
-				a.sidebarSystemProxyCard(c)
+				a.sidebarSwitchCards(c)
 				a.sidebarSubscriptionCard(c)
-				// 替代原侧栏导航项：代理组、分组、规则、设置。
-				a.sidebarNavCard(c, "/proxy", iconProxy, tr("nav.proxyGroup"), false)
+				// 替代原侧栏导航项：代理组（带当前节点）、分组、规则、设置。
+				a.sidebarProxyGroupCard(c)
 				// 实时流量折线图（标题「连接」并显示活动连接数），紧跟在代理组卡片下面。
 				a.sidebarTrafficChart(c)
 				a.sidebarNavCard(c, "/group", iconGroup, tr("nav.group"), false)
@@ -475,6 +490,9 @@ func (a *app) view(c *ui.Context) {
 					case r.Match("/kernel"):
 						r.Title(tr("nav.kernel"))
 						a.kernelPage(c)
+					case r.Match("/tun"):
+						r.Title(tr("nav.tun"))
+						a.tunPage(c)
 					case r.Match("/settings"):
 						r.Title(tr("nav.settings"))
 						a.settingsPage(c)
