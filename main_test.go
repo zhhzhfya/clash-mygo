@@ -37,10 +37,19 @@ func TestTrayIcon(t *testing.T) {
 	if !bytes.Equal(a.trayIconBytes(), off) {
 		t.Error("disabled system proxy must use app.png")
 	}
+	// 界面/窗口/任务栏图标与托盘统一选图：开启用 app_on，关用 app。
+	for _, size := range []int{48, 256} {
+		if !bytes.Equal(stateIconBytes(true, size), appOnIconBytes(size)) {
+			t.Errorf("enabled system proxy must use app_on.png at %dpx", size)
+		}
+		if !bytes.Equal(stateIconBytes(false, size), appIconBytes(size)) {
+			t.Errorf("disabled system proxy must use app.png at %dpx", size)
+		}
+	}
 	// 窗口/任务栏图标应是合法 PNG，且尺寸为 256×256。
-	wb := appIconBytes(256)
+	wb := stateIconBytes(true, 256)
 	if len(wb) == 0 {
-		t.Fatal("appIconBytes(256) returned empty")
+		t.Fatal("stateIconBytes(true, 256) returned empty")
 	}
 	wimg, err := png.Decode(bytes.NewReader(wb))
 	if err != nil {
@@ -49,6 +58,8 @@ func TestTrayIcon(t *testing.T) {
 	if w, h := wimg.Bounds().Dx(), wimg.Bounds().Dy(); w != 256 || h != 256 {
 		t.Errorf("window icon size = %dx%d, want 256x256", w, h)
 	}
+	// 测试环境没有窗口/托盘，状态同步不能 panic。
+	a.syncAppIcons()
 }
 
 // 视图测试无需真正打开窗口即可运行，也不依赖 meow 正在运行。

@@ -8,6 +8,7 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
 )
 
@@ -37,19 +38,25 @@ func scaledIconPNG(src []byte, size int) []byte {
 	return buf.Bytes()
 }
 
-// appIconBytes 是系统代理关闭时的普通图标（也是窗口/任务栏图标）。
+// appIconBytes 是系统代理关闭时的普通图标（resources/app.png）。
 func appIconBytes(size int) []byte { return scaledIconPNG(appIconPNG, size) }
 
-// appOnIconBytes 是系统代理开启时的托盘图标（resources/app_on.png）。
+// appOnIconBytes 是系统代理开启时的图标（resources/app_on.png）。
 func appOnIconBytes(size int) []byte { return scaledIconPNG(appOnIconPNG, size) }
 
-// trayIconBytes 返回当前系统代理状态下应显示的托盘图标。
-func (a *app) trayIconBytes() []byte {
-	if a.systemProxy {
-		return appOnIconBytes(32)
+// stateIconBytes 按系统代理状态选图：开启用 app_on.png，关闭用 app.png。
+// 界面标题栏、窗口/任务栏和托盘统一走这里，避免三处图标不一致。
+func stateIconBytes(enabled bool, size int) []byte {
+	if enabled {
+		return appOnIconBytes(size)
 	}
-	return appIconBytes(32)
+	return appIconBytes(size)
 }
+
+func (a *app) appStateIconBytes(size int) []byte { return stateIconBytes(a.systemProxy, size) }
+
+// trayIconBytes 返回当前系统代理状态下应显示的托盘图标。
+func (a *app) trayIconBytes() []byte { return a.appStateIconBytes(32) }
 
 // syncTrayIcon 按系统代理状态切换托盘图标：开启用 app_on.png，关闭用 app.png。
 func (a *app) syncTrayIcon() {
@@ -59,6 +66,21 @@ func (a *app) syncTrayIcon() {
 	if err := a.tray.SetIcon(a.trayIconBytes(), false); err != nil {
 		log.Printf("tray icon: %v", err)
 	}
+}
+
+// syncAppIcons 在系统代理状态变化后同步全部应用图标：
+// 界面标题栏小图标、窗口/任务栏图标、托盘图标都换成同一张图。
+func (a *app) syncAppIcons() {
+	if img, err := ui.DecodeImage(a.appStateIconBytes(48)); err == nil {
+		// 界面图片由视图线程读取，状态修改必须切回主线程。
+		updateUI(func() { appIconSource = img })
+	}
+	if w := mainWindow(); w != nil {
+		if err := w.SetIcon(a.appStateIconBytes(256)); err != nil {
+			log.Printf("window icon: %v", err)
+		}
+	}
+	a.syncTrayIcon()
 }
 
 // showWindow 显示并聚焦主窗口（托盘左键点击、托盘菜单“显示应用”用）。

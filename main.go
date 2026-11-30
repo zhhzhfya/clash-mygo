@@ -49,7 +49,7 @@ var (
 	// 内核页「应用」圆形按钮的对勾图标。
 	iconCheck = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg>`)
 
-	// 左侧标题栏应用图标：从内嵌 icon.png 解码一次，避免每帧重复解码。
+	// 左侧标题栏应用图标：默认 app.png，系统代理开启时由 syncAppIcons 换成 app_on.png。
 	appIconSource, _ = ui.DecodeImage(appIconBytes(48))
 )
 
@@ -747,10 +747,6 @@ func main() {
 			TitleBarHeight:    40,
 			Content:           ui.View(a.view),
 		})
-		// 运行时设置窗口图标，任务栏和标题栏显示应用图标（dev 模式同样生效）。
-		if err := w.SetIcon(appIconBytes(256)); err != nil {
-			log.Printf("window icon: %v", err)
-		}
 		// 吞掉 Ctrl+Shift+C：MyGo 默认用它打开原生 UI 检查器，容易误触；
 		// 需要调试时从设置页的“调试工具”按钮打开（内部走 F12）。
 		if err := mygo.GlobalShortcut.Register("Ctrl+Shift+C", func() {}); err != nil {
@@ -760,6 +756,8 @@ func main() {
 		w.OnMaximize(func() { updateUI(func() { a.maximized = true }) })
 		w.OnUnmaximize(func() { updateUI(func() { a.maximized = false }) })
 		a.setUpTray()
+		// 按启动时的系统代理状态设置标题栏、任务栏和托盘图标（dev 模式同样生效）。
+		a.syncAppIcons()
 		a.refresh()
 	})
 	// 退出时若系统代理由 MeowGo 开启，自动关闭，避免留下失效的代理设置。

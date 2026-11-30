@@ -79,7 +79,7 @@ func (a *app) applySystemProxy() {
 	if err := writeSystemProxy(a.systemProxy, a.cfg.Port); err != nil {
 		log.Printf("system proxy: %v", err)
 		a.setStatus("overview.systemProxy.fail", err.Error())
-		a.syncTrayIcon()
+		a.syncAppIcons()
 		a.syncTrayMenu()
 		return
 	}
@@ -90,7 +90,7 @@ func (a *app) applySystemProxy() {
 	} else {
 		a.setStatus("overview.systemProxy.off")
 	}
-	a.syncTrayIcon()
+	a.syncAppIcons()
 	a.syncTrayMenu()
 }
 
