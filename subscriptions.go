@@ -94,10 +94,10 @@ func (a *app) profileCard(c *ui.Context, name string, p profile) {
 						} else {
 							b.Background(ui.Color{})
 						}
-					// 浅蓝底上操作按钮保持蓝色文字即可，hover 只是底色加深。
-					if b.Children(func() {
-						ui.Text(c, label).FontSize(11).TextColor(fg)
-					}).Clicked() {
+						// 浅蓝底上操作按钮保持蓝色文字即可，hover 只是底色加深。
+						if b.Children(func() {
+							ui.Text(c, label).FontSize(11).TextColor(fg)
+						}).Clicked() {
 							fn()
 						}
 					}
@@ -214,9 +214,19 @@ func (a *app) switchProfile(name string, force bool) {
 			a.measuredDelay = make(map[string]int)
 			a.failedProxies = make(map[string]bool)
 			a.testingProxies = make(map[string]bool)
-			// 让在途的批量测速结果失效，并允许再次点击一键测速。
+			a.nodeSpeeds = make(map[string]float64)
+			a.failedSpeeds = make(map[string]bool)
+			a.testingSpeeds = make(map[string]bool)
+			a.queuedSpeeds = make(map[string]bool)
+			a.speedQueued = make(map[string]bool)
+			// 让在途的测速结果失效，并允许再次点击测速按钮。
 			a.batchRun++
 			a.batchTesting = false
+			speedQueueMu.Lock()
+			a.speedRun++
+			a.speedQueue = nil
+			a.speedTotal, a.speedDone = 0, 0
+			speedQueueMu.Unlock()
 			a.setStatus("sub.switched", profileDisplayName(name))
 			a.refresh()
 		})

@@ -337,3 +337,64 @@ func TestKernelConfigFields(t *testing.T) {
 		t.Errorf("skip-auth-prefixes not parsed: %+v", cfg.SkipAuthPrefixes)
 	}
 }
+
+// 标题栏“超时”开关默认过滤超时节点，点击后恢复显示。
+func TestTimeoutFilterToggle(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+		groups: []proxyGroup{{
+			Name: "测试组", Type: "select",
+			Proxies: []string{"坏节点A", "正常节点"}, Now: "正常节点",
+		}},
+		proxies: map[string]proxyInfo{
+			"坏节点A": {Name: "坏节点A"},
+			"正常节点": {Name: "正常节点", Delay: 50},
+		},
+		failedProxies: map[string]bool{"坏节点A": true},
+	}
+	// 默认开关开（hideTimeout=false）：超时节点可见。
+	tt := ui.NewTester(a.view, 1100, 760)
+	if !tt.HasText("坏节点A") {
+		t.Errorf("timed-out node should show by default, texts %q", tt.Texts())
+	}
+	if !tt.HasText("正常节点") {
+		t.Errorf("normal node missing, texts %q", tt.Texts())
+	}
+	if a.hideTimeout {
+		t.Error("timeout nodes should be shown by default")
+	}
+	if _, ok := tt.Access("显示超时节点"); !ok {
+		t.Errorf("timeout switch missing, texts %q", tt.Texts())
+	}
+	// 关掉开关后隐藏超时节点。
+	if err := tt.Click("显示超时节点"); err != nil {
+		t.Fatalf("click timeout switch: %v", err)
+	}
+	if !a.hideTimeout {
+		t.Error("turning off switch should hide timed-out nodes")
+	}
+	tt2 := ui.NewTester(a.view, 1100, 760)
+	if tt2.HasText("坏节点A") {
+		t.Errorf("timed-out node should be hidden, texts %q", tt2.Texts())
+	}
+	if !tt2.HasText("正常节点") {
+		t.Errorf("normal node should remain visible, texts %q", tt2.Texts())
+	}
+	// 再打开开关恢复显示。
+	if err := tt2.Click("显示超时节点"); err != nil {
+		t.Fatalf("click timeout switch again: %v", err)
+	}
+	if a.hideTimeout {
+		t.Error("turning on switch should show timed-out nodes again")
+	}
+	tt3 := ui.NewTester(a.view, 1100, 760)
+	if !tt3.HasText("坏节点A") {
+		t.Errorf("timed-out node should reappear, texts %q", tt3.Texts())
+	}
+}

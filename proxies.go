@@ -9,9 +9,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// batchTestConcurrency 批量测速同时进行的节点数。节点逐个请求 meow，
-// 并发太高会打爆 meow 和测速目标站，太低则 80+ 节点要等很久，5 是折中值。
-const batchTestConcurrency = 5
+// batchTestConcurrency 批量测速同时进行的节点数。
+// 每个 worker 只是给本机 meow 发一个 API 请求，时间几乎全花在等网络 I/O，
+// Go 协程很轻、不占 CPU。上限对齐 meow 内核的 GLOBAL_DELAY_PROBE_CONCURRENCY=32，
+// 再高也不会更快，只会让节点间抢带宽、延迟数值失真。
+const batchTestConcurrency = 32
 
 // currentProxyGroup 返回侧栏要展示的代理组：优先第一个有当前节点的 select 组
 // （订阅里通常是顶层的「起飞」这类主组），没有则退回任意有当前节点的组。
@@ -67,7 +69,45 @@ func (a *app) proxyNode(c *ui.Context, group proxyGroup, name string) {
 		Border(1, border).Cursor(ui.CursorPointer)
 	cardBtn.Children(func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, name).SingleLine().TextColor(fg)
+			// 第一行：节点名 + 右上角下载速度。速度标签本身是按钮，点击可重新测该节点。
+			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, name).SingleLine().TextColor(fg).Grow(1)
+				// 和右下角延迟按钮同一套交互：hover 浅灰底、小手光标；排队/测速中
+				// 只允许消费点击（不冒泡到卡片选中节点），不重复入队。
+				speedBtn := func(text string, color ui.Color, clickable bool) {
+					b := ui.ButtonBase(c).Label(trf("proxy.speedRetest", name)).
+						Padding(2, 6).Radius(4)
+					if clickable {
+						b.Cursor(ui.CursorPointer)
+					}
+					if clickable && b.Hovered() {
+						b.Background(chipBg)
+					} else {
+						b.Background(ui.Color{})
+					}
+					if b.Children(func() {
+						ui.Text(c, text).FontSize(13).TextColor(color).SingleLine()
+					}).Clicked() && clickable {
+						a.retestNodeDownloadSpeed(name)
+					}
+				}
+				switch {
+				case a.testingSpeeds[name]:
+					speedBtn(tr("proxy.speedTesting"), muted, false)
+				case a.queuedSpeeds[name]:
+					speedBtn(tr("proxy.speedQueuedTag"), muted, false)
+				case a.failedSpeeds[name]:
+					speedBtn(tr("proxy.speedFailTag"), t.Danger, true)
+				default:
+					if bps, ok := a.nodeSpeeds[name]; ok {
+						color := t.Warning
+						if bps >= 1024*1024 {
+							color = t.Success
+						}
+						speedBtn(formatSpeed(bps), color, true)
+					}
+				}
+			})
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				if info.Type != "" {
 					ui.Text(c, info.Type).FontSize(11).TextColor(muted)
@@ -125,9 +165,12 @@ func (a *app) proxyNode(c *ui.Context, group proxyGroup, name string) {
 }
 
 func (a *app) selectProxy(group, proxy string) {
+	// 旧代际的测速任务必须作废（否则它们会把节点还原成切换前的选择），
+	// 但已排队/测速中的节点按新代际重新入队，界面上不会突然清空。
+	a.requeuePendingSpeedTests(group, proxy)
 	a.runAction(func(cl *meowClient) error {
 		return cl.selectProxy(group, proxy)
-	}, trf("proxy.switched", group, proxy))
+	}, trf("proxy.switched", proxy))
 }
 
 // sortedProxyNames 返回一份排好序的节点名副本，不改动组内原始顺序。
@@ -220,7 +263,7 @@ func runBatchDelayTest(client *meowClient, names []string, concurrency int, onDo
 
 // smallIconButton 是分组卡片右上角的小图标按钮：hover 灰底，平时透明。
 func smallIconButton(c *ui.Context, t *ui.Theme, label string, icon *ui.SVG, fn func()) {
-	b := ui.ButtonBase(c).Label(label).Width(26).Height(26).Center().Radius(20)
+	b := ui.ButtonBase(c).Label(label).Width(26).Height(26).Center().Radius(20).Cursor(ui.CursorPointer)
 	if b.Hovered() {
 		b.Background(t.SurfaceHover)
 	} else {
@@ -304,6 +347,10 @@ func (a *app) proxyGroupCard(c *ui.Context, group proxyGroup) {
 				a.testGroupProxies(group)
 			})
 			ui.Box(c).Width(4)
+			smallIconButton(c, t, tr("proxy.group.speedTest"), iconDownload, func() {
+				a.testGroupDownloadSpeed(group)
+			})
+			ui.Box(c).Width(4)
 			collapseIcon, collapseLabel := iconChevronUp, tr("proxy.group.collapse")
 			if collapsed {
 				collapseIcon, collapseLabel = iconChevronDn, tr("proxy.group.expand")
@@ -322,6 +369,18 @@ func (a *app) proxyGroupCard(c *ui.Context, group proxyGroup) {
 			return
 		}
 		names := sortedProxyNames(group.Proxies, a.proxies, a.proxySort)
+		// 标题栏“超时”开关关掉时隐藏延迟测速失败的节点；默认显示。
+		// 只影响展示，测速/切节点按钮仍可用。
+		if a.hideTimeout {
+			visible := make([]string, 0, len(names))
+			for _, name := range names {
+				if a.failedProxies[name] {
+					continue
+				}
+				visible = append(visible, name)
+			}
+			names = visible
+		}
 		if q := strings.TrimSpace(a.groupSearch[group.Name]); q != "" {
 			q = strings.ToLower(q)
 			filtered := make([]string, 0, len(names))

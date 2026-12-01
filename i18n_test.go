@@ -103,9 +103,27 @@ func TestTranslation(t *testing.T) {
 		{langSimplified, "win.sortBy", "排序"},
 		{langEnglish, "win.sortBy", "Sort by"},
 		{langTraditional, "win.sortBy", "排序"},
+		// 标题栏测全部节点下载速度按钮三语齐全。
+		{langSimplified, "win.testAllDownload", "测全部节点下载速度"},
+		{langEnglish, "win.testAllDownload", "Test download speed of all nodes"},
+		{langTraditional, "win.testAllDownload", "測全部節點下載速度"},
 		{langSimplified, "proxy.sort.name", "名称"},
 		{langEnglish, "proxy.sort.delay", "Latency"},
 		{langTraditional, "proxy.sort.name", "名稱"},
+		// 切换节点只显示目标节点名，不再带组名。
+		{langSimplified, "proxy.switched", "已切换到 %s"},
+		{langEnglish, "proxy.switched", "Switched to %s"},
+		{langTraditional, "proxy.switched", "已切換到 %s"},
+		// 下载测速：按钮/进度/节点右上角标签三语齐全。
+		{langSimplified, "proxy.group.speedTest", "测下载速度"},
+		{langEnglish, "proxy.group.speedTest", "Test download speed"},
+		{langTraditional, "proxy.group.speedTest", "測下載速度"},
+		{langSimplified, "proxy.speedTesting", "测速中"},
+		{langEnglish, "proxy.speedFailTag", "Failed"},
+		{langTraditional, "proxy.speedDone", "下載測速完成 %d/%d，已還原節點"},
+		{langSimplified, "proxy.speedQueuedTag", "排队中"},
+		{langEnglish, "proxy.speedQueued", "Queued %d nodes, %d duplicates skipped"},
+		{langTraditional, "proxy.speedAllQueued", "這些節點已在測速佇列中"},
 		// 托盘右键菜单：三语齐全。
 		{langSimplified, "tray.show", "显示 ClashMyGo"},
 		{langEnglish, "tray.show", "Show ClashMyGo"},

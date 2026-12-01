@@ -41,6 +41,7 @@ var (
 	// 代理分组卡片右上角按钮图标。
 	iconSearch    = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>`)
 	iconZap       = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>`)
+	iconDownload  = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>`)
 	iconChevronUp = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>`)
 	iconChevronDn = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`)
 	iconEye       = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`)
@@ -97,20 +98,35 @@ type app struct {
 	groupTolerance               string
 	proxyNames                   []string
 	proxyChecked                 []bool
-	testingProxies               map[string]bool   // 正在测速的节点集合，支持多个节点并发测速
-	failedProxies                map[string]bool   // 测速失败（超时/不可达）的节点，显示"超时"而不是变回"测试"
-	measuredDelay                map[string]int    // 本地测得的延迟缓存：meow 切换节点后会清零 delay，用它保住测速结果
-	batchTesting                 bool              // 标题栏按钮触发的批量测速是否进行中，防止重复点击
-	batchDone, batchTotal        int               // 批量测速进度
-	batchRun                     uint64            // 批量测速代际：切换配置后旧任务的结果直接丢弃
-	proxySort                    int               // 代理页排序：0=按名称（默认），1=按延迟
-	groupSearch                  map[string]string // 每个代理组的搜索词
-	groupSearchOpen              map[string]bool   // 每个代理组的搜索框是否展开
-	groupCollapsed               map[string]bool   // 每个代理组是否折叠
-	ruleType, rulePayload        string
-	ruleTarget, ruleFilter       string
-	rulePageIndex                int          // 规则分页，从 0 开始
-	ruleListState                ui.ListState // 规则表格状态：列宽、滚动位置等，必须持久化
+	testingProxies               map[string]bool // 正在测速的节点集合，支持多个节点并发测速
+	failedProxies                map[string]bool // 测速失败（超时/不可达）的节点，显示"超时"而不是变回"测试"
+	measuredDelay                map[string]int  // 本地测得的延迟缓存：meow 切换节点后会清零 delay，用它保住测速结果
+	batchTesting                 bool            // 标题栏按钮触发的批量测速是否进行中，防止重复点击
+	batchDone, batchTotal        int             // 批量测速进度
+	batchRun                     uint64          // 批量测速代际：切换配置后旧任务的结果直接丢弃
+
+	// 下载测速：持久队列 + 20 worker。切路由/建连必须串行（顶层 select 是全局单值），
+	// 但连接一旦建立就绑定了当时的节点，所以拿到响应头后立即还原路由并释放锁，
+	// body 读取完全并行。
+	speedQueue            []speedJob         // 待测节点队列（可持续追加）
+	speedQueued           map[string]bool    // 已排队或测速中的节点，用于去重
+	speedRun              uint64             // 取消代际：手动切节点/切配置时 +1
+	speedTotal, speedDone int                // 累计加入 / 已完成的节点数
+	speedWorkersRunning   bool               // worker 池是否已启动
+	testingSpeeds         map[string]bool    // 正在下载测速的节点
+	queuedSpeeds          map[string]bool    // 排队等待测速的节点
+	nodeSpeeds            map[string]float64 // 下载速度，字节/秒
+	failedSpeeds          map[string]bool    // 下载测速失败
+
+	proxySort              int               // 代理页排序：0=按名称（默认），1=按延迟
+	hideTimeout            bool              // 代理页是否隐藏测速超时的节点；false=显示（默认）
+	groupSearch            map[string]string // 每个代理组的搜索词
+	groupSearchOpen        map[string]bool   // 每个代理组的搜索框是否展开
+	groupCollapsed         map[string]bool   // 每个代理组是否折叠
+	ruleType, rulePayload  string
+	ruleTarget, ruleFilter string
+	rulePageIndex          int          // 规则分页，从 0 开始
+	ruleListState          ui.ListState // 规则表格状态：列宽、滚动位置等，必须持久化
 
 	// 连接页状态
 	connTab, connSort, connPageIndex int
@@ -248,7 +264,10 @@ func updateUI(fn func()) {
 }
 
 // refresh 从 meow 拉取全部数据，再在主线程更新界面。
-func (a *app) refresh() {
+// keepStatus 为 true 时，刷新成功后保留调用方刚设置的状态文案（如“已切换到 X”），
+// 不用“已连接 <地址>”覆盖；拉取失败仍会显示连接失败，避免吞掉真实错误。
+func (a *app) refresh(keepStatus ...bool) {
+	keep := len(keepStatus) > 0 && keepStatus[0]
 	c := a.client
 	go func() {
 		var cfg meowConfig
@@ -308,7 +327,9 @@ func (a *app) refresh() {
 			a.connected = len(errs) == 0
 			if len(errs) > 0 {
 				a.setStatus("status.connectFail", strings.Join(errs[:1], ""))
-			} else {
+			} else if !keep {
+				// 操作类刷新（切换节点/模式等）保留刚才设置的结果文案，
+				// 否则紧接着的“已连接 <地址>”会盖掉用户刚做的操作提示。
 				a.setStatus("status.connected", meowBaseURL)
 			}
 		})
@@ -348,7 +369,8 @@ func (a *app) runAction(fn func(c *meowClient) error, okMsg string) {
 			} else {
 				a.setRawStatus(okMsg)
 			}
-			a.refresh()
+			// 保留操作结果文案，别让刷新把它覆盖成“已连接 <地址>”。
+			a.refresh(true)
 		})
 	}()
 }
@@ -560,8 +582,18 @@ func (a *app) titleBar(c *ui.Context) {
 
 		ui.Box(c).Grow(1).Height(40)
 
-		// 排序控件只在代理页显示：描述 + 名称/延迟分段，默认按名称。
+		// 排序控件只在代理页显示：超时开关 + 描述 + 名称/延迟分段，默认按名称。
 		if a.router.Path() == "/proxy" {
+			// “超时 + Switch”：开关默认开＝显示超时节点，关掉则隐藏。
+			show := !a.hideTimeout
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tr("win.timeoutFilter")).FontSize(12).TextColor(t.TextMuted).SingleLine()
+				if ui.Switch(c, &show).Label(tr("win.showTimeout")).Changed() {
+					a.hideTimeout = !show
+				}
+			})
+			ui.Box(c).Width(10)
+
 			ui.Text(c, tr("win.sortBy")).TextColor(t.TextMuted).FontSize(12)
 			ui.Box(c).Width(6)
 			// 用共用分段控件（外观同内置 Segmented，但每个 segment 加小手光标）。
@@ -572,7 +604,7 @@ func (a *app) titleBar(c *ui.Context) {
 
 		// 圆形工具按钮（浅灰圆底 + 深色图标），悬停加深。
 		roundBtn := func(label string, icon *ui.SVG, fn func()) {
-			b := ui.ButtonBase(c).Label(label).Width(28).Height(28).Center().Radius(999)
+			b := ui.ButtonBase(c).Label(label).Width(28).Height(28).Center().Radius(999).Cursor(ui.CursorPointer)
 			if b.Hovered() {
 				b.Background(t.SurfacePressed)
 			} else {
@@ -584,9 +616,11 @@ func (a *app) titleBar(c *ui.Context) {
 				fn()
 			}
 		}
-		// 第一个圆形按钮只在代理页显示：一键测速所有代理（限制并发）。
+		// 前两个圆形按钮只在代理页显示：一键测延迟、测全部节点下载速度。
 		if a.router.Path() == "/proxy" {
 			roundBtn(tr("win.testAll"), iconRefresh, func() { a.testAllProxies() })
+			ui.Box(c).Width(10)
+			roundBtn(tr("win.testAllDownload"), iconDownload, func() { a.testAllDownloadSpeeds() })
 			ui.Box(c).Width(10)
 		}
 		// 太阳按钮：在深色/浅色主题间切换。
@@ -595,7 +629,7 @@ func (a *app) titleBar(c *ui.Context) {
 
 		// 窗口按钮：平时透明，悬停时最小化/最大化变灰、关闭变红。
 		winBtn := func(label string, icon *ui.SVG, fn func(), danger bool) {
-			b := ui.ButtonBase(c).Label(label).Width(46).Height(40).Center()
+			b := ui.ButtonBase(c).Label(label).Width(46).Height(40).Center().Cursor(ui.CursorPointer)
 			hovered := b.Hovered()
 			switch {
 			case danger && hovered:
