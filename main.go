@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -17,10 +19,27 @@ import (
 const (
 	meowBaseURL = "http://127.0.0.1:9090"
 	meowAddr    = "127.0.0.1:9090"
+	githubURL   = "https://github.com/zhhzhfya/clash-mygo"
 )
 
 // 随便挑的 Lucide 风格图标，只用于示意，可随时替换成自己的 SVG。
 func svgIcon(s string) *ui.SVG { return ui.MustParseSVG([]byte(s)) }
+
+// openExternalURL 用系统默认浏览器打开链接。抽成变量，视图测试可替换它断言 URL。
+var openExternalURL = openURLWithOS
+
+func openURLWithOS(raw string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", raw)
+	case "darwin":
+		cmd = exec.Command("open", raw)
+	default:
+		cmd = exec.Command("xdg-open", raw)
+	}
+	return cmd.Start()
+}
 
 var (
 	iconOverview = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>`)
@@ -37,6 +56,7 @@ var (
 	// 标题栏圆形按钮图标。
 	iconRefresh = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/></svg>`)
 	iconSun     = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`)
+	iconGitHub  = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.37.5 0 5.87 0 12.5c0 5.3 3.44 9.8 8.21 11.39.6.11.82-.26.82-.58 0-.29-.01-1.05-.02-2.06-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.09 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5.99.11-.78.42-1.3.76-1.6-2.67-.3-5.47-1.34-5.47-5.96 0-1.32.47-2.39 1.24-3.23-.12-.31-.54-1.53.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.01 0c2.29-1.55 3.29-1.23 3.29-1.23.67 1.65.25 2.87.13 3.18.77.84 1.23 1.91 1.23 3.23 0 4.63-2.8 5.65-5.48 5.95.43.37.81 1.1.81 2.22 0 1.6-.01 2.9-.01 3.29 0 .32.22.7.83.58C20.57 22.29 24 17.8 24 12.5 24 5.87 18.63.5 12 .5z"/></svg>`)
 
 	// 代理分组卡片右上角按钮图标。
 	iconSearch    = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>`)
@@ -623,8 +643,10 @@ func (a *app) titleBar(c *ui.Context) {
 			roundBtn(tr("win.testAllDownload"), iconDownload, func() { a.testAllDownloadSpeeds() })
 			ui.Box(c).Width(10)
 		}
-		// 太阳按钮：在深色/浅色主题间切换。
+		// 太阳按钮：在深色/浅色主题间切换；右侧 GitHub 按钮打开项目主页。
 		roundBtn(tr("win.theme"), iconSun, func() { a.toggleTheme() })
+		ui.Box(c).Width(10)
+		roundBtn(tr("win.github"), iconGitHub, func() { _ = openExternalURL(githubURL) })
 		ui.Box(c).Width(8)
 
 		// 窗口按钮：平时透明，悬停时最小化/最大化变灰、关闭变红。

@@ -398,3 +398,35 @@ func TestTimeoutFilterToggle(t *testing.T) {
 		t.Errorf("timed-out node should reappear, texts %q", tt3.Texts())
 	}
 }
+
+// 标题栏 GitHub 按钮应调用系统浏览器打开项目主页。
+func TestGitHubButton(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	oldOpen := openExternalURL
+	defer func() { openExternalURL = oldOpen }()
+	var got string
+	openExternalURL = func(raw string) error {
+		got = raw
+		return nil
+	}
+
+	a := &app{
+		router:       ui.NewRouter("/overview"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	const label = "打开 GitHub 项目主页"
+	if _, ok := tt.Access(label); !ok {
+		t.Fatalf("GitHub button missing, texts %q", tt.Texts())
+	}
+	if err := tt.Click(label); err != nil {
+		t.Fatalf("click GitHub button: %v", err)
+	}
+	if got != githubURL {
+		t.Errorf("opened %q, want %q", got, githubURL)
+	}
+}

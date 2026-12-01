@@ -61,6 +61,7 @@ var messages = map[string][3]string{
 	"win.testAllDownload": {"测全部节点下载速度", "Test download speed of all nodes", "測全部節點下載速度"},
 	"win.timeoutFilter":   {"超时", "Timeout", "逾時"},
 	"win.showTimeout":     {"显示超时节点", "Show timed-out nodes", "顯示逾時節點"},
+	"win.github":          {"打开 GitHub 项目主页", "Open GitHub repository", "開啟 GitHub 專案首頁"},
 	"win.theme":           {"切换主题", "Toggle theme", "切換主題"},
 	"win.sortBy":          {"排序", "Sort by", "排序"},
 
