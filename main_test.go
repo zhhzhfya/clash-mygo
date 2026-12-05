@@ -430,3 +430,26 @@ func TestGitHubButton(t *testing.T) {
 		t.Errorf("opened %q, want %q", got, githubURL)
 	}
 }
+
+// 默认启动路由应是代理组页 /proxy。
+func TestDefaultRoute(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	if defaultRoute != "/proxy" {
+		t.Fatalf("defaultRoute = %q, want /proxy", defaultRoute)
+	}
+	a := &app{
+		router:       ui.NewRouter(defaultRoute),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+	}
+	if got := a.router.Path(); got != "/proxy" {
+		t.Errorf("initial path = %q, want /proxy", got)
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	if !tt.HasText("暂无代理组，请先在“订阅”中添加订阅或在“分组”中创建。") {
+		t.Errorf("proxy page not shown by default, texts %q", tt.Texts())
+	}
+}

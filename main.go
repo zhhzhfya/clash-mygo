@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	meowBaseURL = "http://127.0.0.1:9090"
-	meowAddr    = "127.0.0.1:9090"
-	githubURL   = "https://github.com/zhhzhfya/clash-mygo"
+	meowBaseURL  = "http://127.0.0.1:9090"
+	meowAddr     = "127.0.0.1:9090"
+	githubURL    = "https://github.com/zhhzhfya/clash-mygo"
+	defaultRoute = "/proxy" // 启动后默认进入代理组页
 )
 
 // 随便挑的 Lucide 风格图标，只用于示意，可随时替换成自己的 SVG。
@@ -335,6 +336,10 @@ func (a *app) refresh(keepStatus ...bool) {
 				a.tunEnabled = a.cfg.TUNEnable
 			}
 			a.connCount = len(conns)
+			// 下载测速期间 worker 会临时把 select 组切到被测节点，refresh 可能
+			// 撞上这个窗口拉回被测节点。用本地用户选择覆盖，避免界面把当前激活
+			// 节点跳到正在测速的节点（切配置等新组保持内核值）。
+			preserveSelectedNodes(groups, a.groups, a.speedTestingActive())
 			a.groups, a.rules = groups, rules
 			a.mergeMeasuredDelay(proxies)
 			a.proxies = proxies
@@ -738,7 +743,7 @@ func main() {
 	applyTheme(theme) // 可在 App.Run 前调用，让启动时就是选定外观
 
 	a := &app{
-		router:          ui.NewRouter("/overview"),
+		router:          ui.NewRouter(defaultRoute),
 		sidebarWidth:    250,
 		groupType:       "select",
 		ruleType:        "DOMAIN",

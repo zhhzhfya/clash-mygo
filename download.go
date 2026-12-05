@@ -373,6 +373,38 @@ func (a *app) requeuePendingSpeedTests(group, proxy string) {
 	}
 }
 
+// speedTestingActive 报告下载测速是否有在途任务（排队或测速中）。
+// 调用方应只在 UI 线程调用：这些状态字段都在 updateUI 回调里改动。
+func (a *app) speedTestingActive() bool {
+	return len(a.queuedSpeeds) > 0 || len(a.testingSpeeds) > 0
+}
+
+// preserveSelectedNodes 在下载测速进行中，用本地记录的 select 组当前选择覆盖
+// 刚从内核拉到的 groups。测速 worker 会临时把顶层/子组切到被测节点建连，refresh
+// 若恰好落在这个窗口里，内核返回的 Now 就是被测节点；不保护的话界面会把当前
+// 激活节点跳到那个正在测速的节点。本地 a.groups 的 Now 只由用户手动切换改动
+// （requeuePendingSpeedTests 里同步更新），因此是可信的选择来源。
+// fresh 里不存在于 local 的组（如刚切过配置）保持内核值，不覆盖。
+func preserveSelectedNodes(fresh, local []proxyGroup, speedActive bool) {
+	if !speedActive {
+		return
+	}
+	nowByName := make(map[string]string, len(local))
+	for _, g := range local {
+		if g.Type == "select" {
+			nowByName[g.Name] = g.Now
+		}
+	}
+	for i := range fresh {
+		if fresh[i].Type != "select" {
+			continue
+		}
+		if now, ok := nowByName[fresh[i].Name]; ok {
+			fresh[i].Now = now
+		}
+	}
+}
+
 // enqueueSpeedTests 把给定节点加入测速队列。已在队列中或测速中的节点不会
 // 重复入队；可以随时再次调用追加新节点，不必等当前批次跑完。
 // quiet=true 时只入队、不改状态栏（供切节点后重排使用）。

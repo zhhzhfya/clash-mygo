@@ -388,3 +388,90 @@ func TestTitleBarDownloadAllButton(t *testing.T) {
 		t.Errorf("title bar download-all button missing, texts %q", tt.Texts())
 	}
 }
+
+// 用户切节点必须和测速临时路由串行：锁被占用期间不发出 select 请求，
+// 等锁释放后才执行，避免被在途 worker 的 apply 覆盖成"测速中的节点"。
+func TestSelectProxySerializedWaitsForRouteLock(t *testing.T) {
+	called := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Name string `json:"name"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		called <- body.Name
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	cl := newMeowClient(srv.URL, "")
+
+	// 模拟 worker 正在临界区里临时切路由：先占住锁。
+	speedRouteMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- selectProxySerialized(cl, "顶层", "用户选的节点") }()
+
+	select {
+	case name := <-called:
+		t.Fatalf("select %q fired while route lock held", name)
+	case <-time.After(80 * time.Millisecond):
+	}
+	speedRouteMu.Unlock()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("selectProxySerialized did not finish after unlock")
+	}
+	if name := <-called; name != "用户选的节点" {
+		t.Errorf("selected %q, want 用户选的节点", name)
+	}
+}
+
+// 测速进行中，refresh 拉到的 groups 里 select 组的 Now 应保留本地用户选择，
+// 不被临时路由指向的被测节点覆盖；新出现的组保持内核值。
+func TestPreserveSelectedNodes(t *testing.T) {
+	local := []proxyGroup{
+		{Name: "顶层", Type: "select", Now: "用户选的节点"},
+		{Name: "手工组", Type: "select", Now: "A"},
+		{Name: "DIRECT", Type: "direct", Now: ""},
+	}
+	fresh := []proxyGroup{
+		{Name: "顶层", Type: "select", Now: "被测节点"},
+		{Name: "手工组", Type: "select", Now: "被测节点"},
+		{Name: "新组", Type: "select", Now: "内核默认"},
+	}
+
+	preserveSelectedNodes(fresh, local, true)
+	if fresh[0].Now != "用户选的节点" || fresh[1].Now != "A" {
+		t.Errorf("overwritten wrong: top=%q sub=%q", fresh[0].Now, fresh[1].Now)
+	}
+	if fresh[2].Now != "内核默认" {
+		t.Errorf("new group should keep kernel value, got %q", fresh[2].Now)
+	}
+
+	// 非测速期间不保护，界面跟随内核值。
+	fresh2 := []proxyGroup{{Name: "顶层", Type: "select", Now: "内核新值"}}
+	preserveSelectedNodes(fresh2, local, false)
+	if fresh2[0].Now != "内核新值" {
+		t.Errorf("inactive should keep kernel value, got %q", fresh2[0].Now)
+	}
+}
+
+// speedTestingActive 只统计排队中/测速中的节点。
+func TestSpeedTestingActive(t *testing.T) {
+	a := &app{}
+	if a.speedTestingActive() {
+		t.Error("empty state should be inactive")
+	}
+	a.queuedSpeeds = map[string]bool{"A": true}
+	if !a.speedTestingActive() {
+		t.Error("queued node should be active")
+	}
+	a.queuedSpeeds = nil
+	a.testingSpeeds = map[string]bool{"B": true}
+	if !a.speedTestingActive() {
+		t.Error("testing node should be active")
+	}
+}

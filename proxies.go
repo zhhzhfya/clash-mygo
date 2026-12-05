@@ -169,8 +169,17 @@ func (a *app) selectProxy(group, proxy string) {
 	// 但已排队/测速中的节点按新代际重新入队，界面上不会突然清空。
 	a.requeuePendingSpeedTests(group, proxy)
 	a.runAction(func(cl *meowClient) error {
-		return cl.selectProxy(group, proxy)
+		return selectProxySerialized(cl, group, proxy)
 	}, trf("proxy.switched", proxy))
+}
+
+// selectProxySerialized 在 speedRouteMu 保护下切换节点。下载测速的临时路由
+// 切换（apply/restore）也持有这把锁，串行后用户切换不会被测速的 apply 覆盖成
+// "测速中的节点"。调用发生在 runAction 的后台 goroutine，等锁不阻塞 UI。
+func selectProxySerialized(cl *meowClient, group, proxy string) error {
+	speedRouteMu.Lock()
+	defer speedRouteMu.Unlock()
+	return cl.selectProxy(group, proxy)
 }
 
 // sortedProxyNames 返回一份排好序的节点名副本，不改动组内原始顺序。

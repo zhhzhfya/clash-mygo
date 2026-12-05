@@ -143,7 +143,7 @@ func (a *app) kernelPage(c *ui.Context) {
 
 // 日志等级 / 查找进程的可选值，按 meow-rs（Mihomo 兼容）标准取值。
 var (
-	kernelLogLevels   = []string{"silent", "error", "warning", "info", "debug"}
+	kernelLogLevels    = []string{"silent", "error", "warning", "info", "debug"}
 	kernelProcessModes = []string{"off", "strict", "always", "auto"}
 )
 
@@ -157,13 +157,28 @@ func kernelRow(c *ui.Context, label string, control func()) {
 
 // kernelNumberInput 是端口输入：普通 TextInput，每帧把缓冲清洗成纯数字（MyGo 的
 // OnTextKey 只接收不产生字符的按键，拦不住字母），所以只有数字能留在框里；
-// 点「应用」时才解析成整数并校验 0-65535 后 PATCH。
+// 聚焦时按 ↑ / ↓ 让端口数字 +1 / -1（钳制在 0-65535），点「应用」时才 PATCH。
 func (a *app) kernelNumberInput(c *ui.Context, t *ui.Theme, value *string, apply func(int)) {
 	if digitsOnly(*value) != *value {
 		*value = digitsOnly(*value)
 	}
 	ui.TextInput(c, value).Width(60).FontSize(12).MaxLength(5).
-		OnChange(func() { a.kernelDirty = true })
+		OnChange(func() { a.kernelDirty = true }).
+		OnTextKey(func(k ui.TextKey) bool {
+			if k.Mods != 0 || (k.Key != ui.KeyUp && k.Key != ui.KeyDown) {
+				return false // 其他按键交给输入框默认处理
+			}
+			delta := 1
+			if k.Key == ui.KeyDown {
+				delta = -1
+			}
+			next := stepPortText(k.Text(), delta)
+			if next != k.Text() {
+				k.SetText(next)
+				a.kernelDirty = true
+			}
+			return true // ↑/↓ 已消费，避免光标移动
+		})
 	a.kernelApplyButton(c, t, func() {
 		n, err := strconv.Atoi(*value)
 		if err != nil || n < 0 || n > 65535 {
@@ -172,6 +187,23 @@ func (a *app) kernelNumberInput(c *ui.Context, t *ui.Theme, value *string, apply
 		}
 		apply(n)
 	})
+}
+
+// stepPortText 把端口文本按 delta 增减，并钳制在 0-65535 的合法端口范围内。
+// 空串或非法内容按 0 起算，方便从空白直接按 ↑ 得到 1。
+func stepPortText(s string, delta int) string {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 {
+		n = 0
+	}
+	n += delta
+	switch {
+	case n < 0:
+		n = 0
+	case n > 65535:
+		n = 65535
+	}
+	return strconv.Itoa(n)
 }
 
 // digitsOnly 只保留 0-9，用于端口输入框：输入字母/符号时当场被剔除。
