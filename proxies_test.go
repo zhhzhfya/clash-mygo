@@ -86,7 +86,7 @@ func TestSortedProxyNames(t *testing.T) {
 	}
 
 	// mode 0：按名称，且不改动原始顺序。
-	byName := sortedProxyNames(in, infos, 0)
+	byName := sortedProxyNames(in, infos, nil, 0)
 	wantName := []string{"hk", "jp", "sg", "us"}
 	for i := range wantName {
 		if byName[i] != wantName[i] {
@@ -98,11 +98,44 @@ func TestSortedProxyNames(t *testing.T) {
 	}
 
 	// mode 1：按延迟升序，相同延迟按名称，未测速排末尾。
-	byDelay := sortedProxyNames(in, infos, 1)
+	byDelay := sortedProxyNames(in, infos, nil, 1)
 	wantDelay := []string{"hk", "us", "sg", "jp"}
 	for i := range wantDelay {
 		if byDelay[i] != wantDelay[i] {
 			t.Errorf("by delay[%d] = %q, want %q", i, byDelay[i], wantDelay[i])
+		}
+	}
+}
+
+// mode 2：按下载速度降序，相同速度按名称，没测过速度的排末尾按名称。
+func TestSortedProxyNamesByDownload(t *testing.T) {
+	in := []string{"sg", "us", "jp", "hk"}
+	infos := map[string]proxyInfo{
+		"sg": {Delay: 120}, "us": {Delay: 40}, "jp": {Delay: 0}, "hk": {Delay: 40},
+	}
+	speeds := map[string]float64{
+		"us": 5 * 1024 * 1024,
+		"sg": 2 * 1024 * 1024,
+		"hk": 2 * 1024 * 1024, // 与 sg 相同速度，按名称排
+		// jp 没测过速度，应排末尾
+	}
+	got := sortedProxyNames(in, infos, speeds, 2)
+	want := []string{"us", "hk", "sg", "jp"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("by download[%d] = %q, want %q (full: %v)", i, got[i], want[i], got)
+		}
+	}
+	// 原切片未被改动。
+	if in[0] != "sg" {
+		t.Errorf("input slice was mutated: %v", in)
+	}
+	// speeds 为空时退化为按名称（都视为未测速）。
+	got2 := sortedProxyNames(in, infos, nil, 2)
+	want2 := []string{"hk", "jp", "sg", "us"}
+	for i := range want2 {
+		if got2[i] != want2[i] {
+			t.Errorf("by download(nil speeds)[%d] = %q, want %q", i, got2[i], want2[i])
 		}
 	}
 }

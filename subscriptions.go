@@ -39,36 +39,49 @@ func (a *app) profileCard(c *ui.Context, name string, p profile) {
 	t := c.Theme()
 	active := a.profiles.Active == name || (a.profiles.Active == "" && name == localProfile)
 
-	// 选中态和侧栏/节点统一用方案 B：浅蓝底 + 淡蓝边 + 蓝字。
-	bg := cardBackground(t)
+	// 和节点卡同款：白容器里用浅灰底区分，不画边框；选中浅蓝底 + 蓝字。
+	// hover 时整卡加深，内部小按钮的 hover 底再深一档。
+	bg := nodeCardBackground(t)
 	fg := t.Text
 	muted := t.TextMuted
 	tagBg := t.SurfaceHover
 	tagFg := t.TextMuted
-	hoverBg := t.SurfaceHover
-	border := t.Border
+	hoverBg := t.SurfacePressed
 	if active {
 		bg = t.Accent.Alpha(0.10)
 		fg = t.Accent
 		muted = t.Accent
 		tagBg = t.Accent.Alpha(0.18)
 		tagFg = t.Accent
-		hoverBg = t.Accent.Alpha(0.25)
-		border = t.Accent.Alpha(0.35)
+		hoverBg = t.Accent.Alpha(0.28)
 	}
 
 	btn := ui.ButtonBase(c).Label(trf("sub.card.label", profileDisplayName(name))).
 		Width(240).Height(100).Padding(12, 12).Radius(10).
-		Background(bg).Border(1, border).Cursor(ui.CursorPointer)
+		Cursor(ui.CursorPointer)
+	if btn.Hovered() {
+		if active {
+			bg = t.Accent.Alpha(0.18)
+			tagBg = t.Accent.Alpha(0.28)
+			hoverBg = t.Accent.Alpha(0.35)
+		} else {
+			bg = t.SurfaceHover
+			tagBg = t.SurfacePressed
+			hoverBg = t.SurfacePressed
+		}
+	}
+	btn.Background(bg)
 
 	btn.Children(func() {
 		ui.Column(c).Fill().Gap(8).Children(func() {
 			// 名称 + 使用中标记
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, profileDisplayName(name)).Bold().FontSize(15).SingleLine().Grow(1).TextColor(fg)
-				if active {
-					ui.Text(c, tr("sub.active")).FontSize(11).TextColor(tagFg).Background(tagBg).Radius(4).Padding(0, 4)
-				}
+					if active {
+						// “使用中”用醒目绿色强调当前档案，和蓝色卡片标题区分开。
+						ui.Text(c, tr("sub.active")).FontSize(12).TextColor(t.Success).
+							Background(t.Success.Alpha(0.14)).Radius(4).Padding(0, 4)
+					}
 			})
 
 			// 远程/本地 + 更新时间
@@ -173,7 +186,53 @@ func (a *app) addSubscription() {
 	}()
 }
 
-// switchProfile 用指定档案启动 meow。force=true 时即使档案已选中也重启（用于刷新后应用）。
+// profileApplyDeps 是 applyProfileWith 的外部依赖，测试时替换成桩。
+type profileApplyDeps struct {
+	readFile         func(string) ([]byte, error)
+	controllerOnline func() bool
+	reload           func(string) error
+	restart          func(string) error
+}
+
+// applyProfileWith 把一份档案应用到内核。
+// 控制器在线时走热重载（PUT /configs），进程不动——这样既不受进程所有权限制
+// （外部 meow / 服务也能切），也避开快速重启时 9090 卡在 TIME_WAIT 导致新内核
+// 控制器起不来的问题。重载失败（例如配置改了 secret，meow 要求重启）才回退重启。
+func applyProfileWith(configPath string, deps profileApplyDeps) error {
+	data, err := deps.readFile(configPath)
+	if err != nil {
+		return err
+	}
+	if deps.controllerOnline() && deps.reload(string(data)) == nil {
+		return nil
+	}
+	return deps.restart(configPath)
+}
+
+// applyProfile 用真实 meow 依赖应用档案。
+func (a *app) applyProfile(configPath string) error {
+	cl := a.client
+	if cl == nil {
+		cl = newMeowClient(meowBaseURL, a.secret)
+		a.client = cl
+	}
+	return applyProfileWith(configPath, profileApplyDeps{
+		readFile: os.ReadFile,
+		// 通过 client 自身的地址探测控制器，而不是写死 9090：测试可以指向 httptest，
+		// 实际运行时 client 也总是连着内核控制器（带 secret）。
+		controllerOnline: func() bool {
+			_, err := cl.config()
+			return err == nil
+		},
+		reload: cl.reloadConfig,
+		restart: func(path string) error {
+			_, err := a.proc.switchConfig(meowAddr, path)
+			return err
+		},
+	})
+}
+
+// switchProfile 把内核切换到指定档案。force=true 时即使档案已选中也重新应用（用于刷新后生效）。
 func (a *app) switchProfile(name string, force bool) {
 	if a.proc == nil {
 		a.setStatus("sub.noProc")
@@ -194,8 +253,7 @@ func (a *app) switchProfile(name string, force bool) {
 		return
 	}
 	go func() {
-		msg, err := a.proc.switchConfig(meowAddr, configPath)
-		_ = msg
+		err := a.applyProfile(configPath)
 		updateUI(func() {
 			if err != nil {
 				a.setStatus("sub.switchFail", err.Error())

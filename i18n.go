@@ -66,8 +66,9 @@ var messages = map[string][3]string{
 	"win.sortBy":          {"排序", "Sort by", "排序"},
 
 	// 代理页排序方式（标题栏分段控件）
-	"proxy.sort.name":  {"名称", "Name", "名稱"},
-	"proxy.sort.delay": {"延迟", "Latency", "延遲"},
+	"proxy.sort.name":     {"名称", "Name", "名稱"},
+	"proxy.sort.delay":    {"延迟", "Latency", "延遲"},
+	"proxy.sort.download": {"下载", "Download", "下載"},
 
 	// 占位页
 	"page.notFound.title": {"未找到页面", "Page Not Found", "找不到頁面"},

@@ -10,6 +10,33 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// 边框覆盖只改 Border，且浅/深两套色都比 MyGo 默认色更接近各自背景。
+func TestSoftBorderTheme(t *testing.T) {
+	base := ui.LightTheme()
+	got := softBorderTheme(base)
+	if got == base {
+		t.Fatal("softBorderTheme must return a copy")
+	}
+	if want := ui.Hex("#e8e8ec"); got.Border != want {
+		t.Errorf("light border = %v, want %v", got.Border, want)
+	}
+	if got.Background != base.Background || got.Text != base.Text || got.Dark != base.Dark {
+		t.Error("softBorderTheme changed fields other than Border")
+	}
+	if base.Border != ui.Hex("#d9d9de") {
+		t.Error("base theme mutated")
+	}
+
+	darkBase := ui.DarkTheme()
+	dark := softBorderTheme(darkBase)
+	if want := ui.Hex("#3a3a40"); dark.Border != want {
+		t.Errorf("dark border = %v, want %v", dark.Border, want)
+	}
+	if !dark.Dark {
+		t.Error("dark theme lost Dark flag")
+	}
+}
+
 // 托盘图标应是合法 PNG，且系统代理开/关使用两张不同的图。
 func TestTrayIcon(t *testing.T) {
 	off := appIconBytes(32)

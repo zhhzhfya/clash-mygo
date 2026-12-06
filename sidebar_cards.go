@@ -11,17 +11,17 @@ func (a *app) sidebarActive(route string) bool {
 	return a.router.Path() == route
 }
 
-// sidebarCardNavStyle 返回导航小卡片在选中/hover 状态下的背景与边框色。
-// 选中态用方案 B：浅蓝底（Accent 10%）+ 淡蓝边（Accent 35%），文字/图标用 Accent 蓝；
-// 未选中时白底灰边，hover 浅灰。这样 Switch 的蓝轨道在浅蓝底上仍能看清。
-func sidebarCardNavStyle(t *ui.Theme, selected, hovered bool) (bg, border ui.Color) {
+// sidebarCardNavStyle 返回导航小卡片在选中/hover 状态下的背景色。
+// 卡片不画边框，靠侧栏灰底与白卡片的色差区分；选中态浅蓝底（Accent 10%）+
+// 蓝色文字/图标，hover 浅灰。Switch 的蓝轨道在浅蓝底上仍能看清。
+func sidebarCardNavStyle(t *ui.Theme, selected, hovered bool) ui.Color {
 	if selected {
-		return t.Accent.Alpha(0.10), t.Accent.Alpha(0.35)
+		return t.Accent.Alpha(0.10)
 	}
 	if hovered {
-		return t.SurfaceHover, t.Border
+		return t.SurfaceHover
 	}
-	return cardBackground(t), t.Border
+	return cardBackground(t)
 }
 
 // sidebarNavTextColor 把卡片内文字/图标在选中时统一染成主题蓝（方案 B）。
@@ -32,14 +32,13 @@ func sidebarNavTextColor(t *ui.Theme, selected bool, normal ui.Color) ui.Color {
 	return normal
 }
 
-// sidebarCard 把内容包成侧栏小卡片：白底、统一灰边框、圆角 10，外围留 10px 侧栏灰底。
-// 底部留 0，让连续卡片之间保持 10px 间距；最后一张流量图自己用四周 10px。
+// sidebarCard 把内容包成侧栏小卡片：白底、圆角 10，无边框，外围留 8px 侧栏灰底。
+// 底部留 0，让连续卡片之间保持 8px 间距；最后一张流量图自己用四周 8px。
 func sidebarCard(c *ui.Context, fn func()) {
 	t := c.Theme()
 	ui.Row(c).FillWidth().Padding(8, 8, 0, 8).Children(func() {
 		ui.Column(c).FillWidth().Padding(10, 12).
 			Background(cardBackground(t)).Radius(10).
-			BorderWidth(1, 1, 1, 1).BorderColor(t.Border).
 			Children(fn)
 	})
 }
@@ -55,7 +54,7 @@ func segmentedWithPointer(c *ui.Context, selected *int, labels ...string) ui.Seg
 	parts := ui.SegmentedBase(c, selected, len(labels))
 	track := parts.Track
 	track.AlignItems(ui.Stretch).Padding(t.Space(0.5)).Gap(t.Space(0.5)).
-		Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
+		Radius(t.Radius).Background(t.Surface)
 	// segment 必须在 track.Children 里创建，才会挂到 Track 上横向排列。
 	track.Children(func() {
 		for i, label := range labels {
@@ -93,10 +92,9 @@ func (a *app) sidebarNavCard(c *ui.Context, id string, icon *ui.SVG, label strin
 		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(10, 12).
 			Label(id). // 唯一可访问名，避免和模式卡里的「规则」等文字重名
 			Radius(10).
-			BorderWidth(1, 1, 1, 1).
 			Cursor(ui.CursorPointer)
-		bg, border := sidebarCardNavStyle(t, selected, row.Hovered())
-		row.Background(bg).BorderColor(border)
+		bg := sidebarCardNavStyle(t, selected, row.Hovered())
+		row.Background(bg)
 		if row.Clicked() {
 			a.router.Push(id)
 			a.refresh()
@@ -118,10 +116,9 @@ func (a *app) sidebarProxyGroupCard(c *ui.Context) {
 		card := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(10, 12).
 			Label("/proxy").
 			Radius(10).
-			BorderWidth(1, 1, 1, 1).
 			Cursor(ui.CursorPointer)
-		bg, border := sidebarCardNavStyle(t, selected, card.Hovered())
-		card.Background(bg).BorderColor(border)
+		bg := sidebarCardNavStyle(t, selected, card.Hovered())
+		card.Background(bg)
 		if card.Clicked() {
 			a.router.Push("/proxy")
 			a.refresh()
@@ -186,10 +183,9 @@ func (a *app) sidebarSystemProxyCard(c *ui.Context) {
 	card := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(6).Padding(8, 8).
 		Label("/overview").
 		Radius(10).
-		BorderWidth(1, 1, 1, 1).
 		Cursor(ui.CursorPointer)
-	bg, border := sidebarCardNavStyle(t, selected, card.Hovered())
-	card.Background(bg).BorderColor(border)
+	bg := sidebarCardNavStyle(t, selected, card.Hovered())
+	card.Background(bg)
 	// Switch 自己消费点击，不会冒泡到这里。
 	if card.Clicked() {
 		a.router.Push("/overview")
@@ -212,10 +208,9 @@ func (a *app) sidebarTunCard(c *ui.Context) {
 	card := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(6).Padding(8, 8).
 		Label("/tun").
 		Radius(10).
-		BorderWidth(1, 1, 1, 1).
 		Cursor(ui.CursorPointer)
-	bg, border := sidebarCardNavStyle(t, selected, card.Hovered())
-	card.Background(bg).BorderColor(border)
+	bg := sidebarCardNavStyle(t, selected, card.Hovered())
+	card.Background(bg)
 	// Switch 自己消费点击，不会冒泡到这里。
 	if card.Clicked() {
 		a.router.Push("/tun")

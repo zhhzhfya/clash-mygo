@@ -146,15 +146,21 @@ func speedTestNames(group proxyGroup, proxies map[string]proxyInfo, measured map
 	return names
 }
 
-// speedRoute 记录为测某个节点要临时改动的 select 组及其原值。
-// 顶层 select 组的成员通常只有子组（如「✈️ 起飞」→「👆🏻 指定」），
-// 单个节点要在子组里才能被选中，所以两级都要记下来才能完整还原。
-type speedRoute struct {
-	top, sub proxyGroup
-	topNow   string
-	subNow   string
-	hasSub   bool
+// routeHop 是测速路径上的一次临时切换：把 group 切到 target，记下 original 供还原。
+type routeHop struct {
+	group    string
+	original string
+	target   string
 }
+
+// speedRoute 记录为测某个节点要临时改动的每一级组及其原值。
+// 订阅的组链可能有多层，且中间层不一定是 select（常见 url-test / fallback），
+// 例如 📹(select) → 🎬(fallback) → ♻️(url-test) → 节点。每一级都要记下来才能完整还原。
+type speedRoute struct {
+	hops []routeHop
+}
+
+func (r speedRoute) valid() bool { return len(r.hops) > 0 }
 
 func containsName(names []string, name string) bool {
 	for _, n := range names {
@@ -165,38 +171,63 @@ func containsName(names []string, name string) bool {
 	return false
 }
 
-// prepareSpeedRoute 找到能让本机代理流量走 node 的切换路径：
-// 顶层组直接包含 node 就只切顶层；否则找顶层组里包含 node 的 select 子组，两级一起切。
+// prepareSpeedRoute 找到能让本机代理流量走 node 的切换路径。
+// 从顶层组向下逐层找：某一级直接包含 node 就把该级切到 node；否则沿着它的
+// 子组继续下探（子组可以是 select/url-test/fallback 任意可选类型）。记录每一级
+// 的原值，测完逆序还原。
 func prepareSpeedRoute(groups []proxyGroup, top proxyGroup, node string) (speedRoute, error) {
-	if containsName(top.Proxies, node) {
-		return speedRoute{top: top, topNow: top.Now}, nil
+	path, ok := findRouteToNode(groups, top, node, map[string]bool{})
+	if !ok {
+		return speedRoute{}, fmt.Errorf("节点不在顶层组的可选路径上，无法定向测速")
 	}
-	for _, name := range top.Proxies {
-		for _, g := range groups {
-			if g.Type == "select" && g.Name == name && containsName(g.Proxies, node) {
-				return speedRoute{top: top, sub: g, topNow: top.Now, subNow: g.Now, hasSub: true}, nil
+	return speedRoute{hops: path}, nil
+}
+
+// findRouteToNode 深度优先找 g → ... → node 的切换路径。
+// 每级先记录「把 g 切到 child」这一跳，再递归 child；命中直接包含 node 的组时
+// 补上最后一跳（切到 node）。visited 防止订阅里成环的组导致无限递归。
+func findRouteToNode(groups []proxyGroup, g proxyGroup, node string, visited map[string]bool) ([]routeHop, bool) {
+	if visited[g.Name] {
+		return nil, false
+	}
+	visited[g.Name] = true
+	defer delete(visited, g.Name)
+
+	// 本级直接可选到 node：切本级即可。
+	if containsName(g.Proxies, node) {
+		return []routeHop{{group: g.Name, original: g.Now, target: node}}, true
+	}
+	// 沿子组下探。子组必须是组（出现在 groups 里）且当前有选择值。
+	for _, name := range g.Proxies {
+		for _, sub := range groups {
+			if sub.Name != name || sub.Now == "" {
+				continue
+			}
+			rest, ok := findRouteToNode(groups, sub, node, visited)
+			if ok {
+				return append([]routeHop{{group: g.Name, original: g.Now, target: name}}, rest...), true
 			}
 		}
 	}
-	return speedRoute{}, fmt.Errorf("节点不在顶层组的可选路径上，无法定向测速")
+	return nil, false
 }
 
+// apply 从顶层往下依次切换每一级组。
 func (r speedRoute) apply(cl *meowClient, node string) error {
-	if r.hasSub {
-		if err := cl.selectProxy(r.top.Name, r.sub.Name); err != nil {
+	for _, hop := range r.hops {
+		if err := cl.selectProxy(hop.group, hop.target); err != nil {
 			return err
 		}
-		return cl.selectProxy(r.sub.Name, node)
 	}
-	return cl.selectProxy(r.top.Name, node)
+	return nil
 }
 
+// restore 从最深层往外逆序还原，避免把上层切回时又把下层带偏。
 func (r speedRoute) restore(cl *meowClient) error {
-	if r.hasSub {
-		_ = cl.selectProxy(r.sub.Name, r.subNow) // 先把子组还原，再把顶层切回原选择
-		return cl.selectProxy(r.top.Name, r.topNow)
+	for i := len(r.hops) - 1; i >= 0; i-- {
+		_ = cl.selectProxy(r.hops[i].group, r.hops[i].original)
 	}
-	return cl.selectProxy(r.top.Name, r.topNow)
+	return nil
 }
 
 // ensureSpeedWorkers 启动 worker 池（只启动一次）。worker 从持久队列取任务，
@@ -263,7 +294,7 @@ func (a *app) speedWorker() {
 			resp, start, err = beginDownload(transport, downloadTestURL)
 		}
 		// 代际变了说明用户已另选节点，不能再还原成旧的。
-		if job.gen == a.speedRun && route.top.Name != "" {
+		if job.gen == a.speedRun && route.valid() {
 			_ = route.restore(a.client)
 		}
 		speedRouteMu.Unlock()

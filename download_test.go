@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,12 +117,17 @@ func TestPrepareSpeedRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !r.hasSub || r.sub.Name != "手工组" || r.topNow != "香港组" || r.subNow != "节点 A" {
-		t.Errorf("nested route = %+v", r)
+	wantNested := []routeHop{
+		{group: "顶层", original: "香港组", target: "手工组"},
+		{group: "手工组", original: "节点 A", target: "节点 A"},
+	}
+	if !reflect.DeepEqual(r.hops, wantNested) {
+		t.Errorf("nested route = %+v, want %+v", r.hops, wantNested)
 	}
 	r, err = prepareSpeedRoute(groups, top, "DIRECT")
-	if err != nil || r.hasSub || r.topNow != "香港组" {
-		t.Errorf("direct route = %+v, err = %v", r, err)
+	wantDirect := []routeHop{{group: "顶层", original: "香港组", target: "DIRECT"}}
+	if err != nil || !reflect.DeepEqual(r.hops, wantDirect) {
+		t.Errorf("direct route = %+v, err = %v", r.hops, err)
 	}
 	if _, err := prepareSpeedRoute(groups, top, "不存在的节点"); err == nil {
 		t.Error("unreachable node should fail")
@@ -140,13 +146,10 @@ func TestSpeedRouteApplyRestore(t *testing.T) {
 	}))
 	defer srv.Close()
 	cl := newMeowClient(srv.URL, "")
-	r := speedRoute{
-		top:    proxyGroup{Name: "顶层"},
-		sub:    proxyGroup{Name: "手工组"},
-		topNow: "原顶层",
-		subNow: "原子组",
-		hasSub: true,
-	}
+	r := speedRoute{hops: []routeHop{
+		{group: "顶层", original: "原顶层", target: "手工组"},
+		{group: "手工组", original: "原子组", target: "待测节点"},
+	}}
 	if err := r.apply(cl, "待测节点"); err != nil {
 		t.Fatal(err)
 	}
@@ -473,5 +476,98 @@ func TestSpeedTestingActive(t *testing.T) {
 	a.testingSpeeds = map[string]bool{"B": true}
 	if !a.speedTestingActive() {
 		t.Error("testing node should be active")
+	}
+}
+
+// 真实订阅的多级组链：顶层 select → fallback → fallback → url-test → 节点。
+// 中间层不再是 select，旧的 prepareSpeedRoute 会失败导致全组测速全红。
+func TestPrepareSpeedRouteMultiLevel(t *testing.T) {
+	node := "D🔴🇰🇷hos 节点"
+	groups := []proxyGroup{
+		{Name: "📹", Type: "select", Proxies: []string{"🎬", "📺"}, Now: "🎬"},
+		{Name: "🎬", Type: "fallback", Proxies: []string{"🇸🇬", "♻️"}, Now: "🇸🇬"},
+		{Name: "🇸🇬", Type: "fallback", Proxies: []string{node, "♻️"}, Now: node},
+		{Name: "♻️", Type: "url-test", Proxies: []string{node, "其他节点"}, Now: node},
+	}
+	top := groups[0]
+	route, err := prepareSpeedRoute(groups, top, node)
+	if err != nil {
+		t.Fatalf("multi-level route should be found: %v", err)
+	}
+	if !route.valid() {
+		t.Fatal("route should be valid")
+	}
+	// 期望路径：📹→🎬, 🎬→🇸🇬, 🇸🇬→node（在最深可选到 node 的组停下）
+	want := []routeHop{
+		{group: "📹", original: "🎬", target: "🎬"},
+		{group: "🎬", original: "🇸🇬", target: "🇸🇬"},
+		{group: "🇸🇬", original: node, target: node},
+	}
+	if !reflect.DeepEqual(route.hops, want) {
+		t.Errorf("hops = %+v, want %+v", route.hops, want)
+	}
+
+	// apply/restore 的切换顺序：apply 从外到内，restore 从内到外。
+	var applied []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Name string `json:"name"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		group := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/proxy-groups/"), "/select")
+		if r.Method == http.MethodPut {
+			applied = append(applied, group+"→"+body.Name)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	cl := newMeowClient(srv.URL, "")
+	if err := route.apply(cl, node); err != nil {
+		t.Fatal(err)
+	}
+	// apply 用 target：从外到内逐级切换，共 3 跳。
+	if len(applied) != len(want) {
+		t.Errorf("apply calls = %d, want %d: %v", len(applied), len(want), applied)
+	}
+	if err := route.restore(cl); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// url-test / fallback 中间层且原值与目标不同时，restore 必须用 original 逆序还原。
+func TestSpeedRouteRestoreUsesOriginal(t *testing.T) {
+	groups := []proxyGroup{
+		{Name: "顶层", Type: "select", Proxies: []string{"♻️"}, Now: "♻️"},
+		{Name: "♻️", Type: "url-test", Proxies: []string{"目标节点", "原节点"}, Now: "原节点"},
+	}
+	route, err := prepareSpeedRoute(groups, groups[0], "目标节点")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Name string `json:"name"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		group := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/proxy-groups/"), "/select")
+		calls = append(calls, group+"→"+body.Name)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	cl := newMeowClient(srv.URL, "")
+	if err := route.apply(cl, "目标节点"); err != nil {
+		t.Fatal(err)
+	}
+	if err := route.restore(cl); err != nil {
+		t.Fatal(err)
+	}
+	// apply: 顶层→♻️, ♻️→目标节点；restore 逆序: ♻️→原节点, 顶层→♻️
+	wanted := []string{
+		"顶层→♻️", "♻️→目标节点", // apply
+		"♻️→原节点", "顶层→♻️", // restore（逆序，用 original）
+	}
+	if !reflect.DeepEqual(calls, wanted) {
+		t.Errorf("calls = %v, want %v", calls, wanted)
 	}
 }

@@ -110,6 +110,9 @@ func TestTranslation(t *testing.T) {
 		{langSimplified, "proxy.sort.name", "名称"},
 		{langEnglish, "proxy.sort.delay", "Latency"},
 		{langTraditional, "proxy.sort.name", "名稱"},
+		{langSimplified, "proxy.sort.download", "下载"},
+		{langEnglish, "proxy.sort.download", "Download"},
+		{langTraditional, "proxy.sort.download", "下載"},
 		// 切换节点只显示目标节点名，不再带组名。
 		{langSimplified, "proxy.switched", "已切换到 %s"},
 		{langEnglish, "proxy.switched", "Switched to %s"},

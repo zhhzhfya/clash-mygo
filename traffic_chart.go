@@ -33,10 +33,9 @@ func (a *app) sidebarTrafficChart(c *ui.Context) {
 	ui.Row(c).FillWidth().Padding(8, 8, 0, 8).Children(func() {
 		card := ui.ButtonBase(c).Label("/connections").FillWidth().Height(92).
 			Padding(10, 10, 10, 10).Radius(10).
-			BorderWidth(1, 1, 1, 1).
 			Cursor(ui.CursorPointer)
-		bg, border := sidebarCardNavStyle(t, selected, card.Hovered())
-		card.Background(bg).BorderColor(border)
+		bg := sidebarCardNavStyle(t, selected, card.Hovered())
+		card.Background(bg)
 		if card.Children(func() {
 			ui.Column(c).Fill().Gap(6).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {

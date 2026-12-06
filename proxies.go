@@ -44,6 +44,15 @@ func (a *app) proxyPage(c *ui.Context) {
 	})
 }
 
+// nodeCardBackground 是节点卡片的常规底色：浅色用浅灰 t.Surface（分组容器是白底，
+// 必须有色差才能区分）；深色用更深的 t.Background（分组容器是 t.Surface）。
+func nodeCardBackground(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return t.Background
+	}
+	return t.Surface
+}
+
 // proxyNode 画一个节点卡片：第一行节点名，第二行类型 + udp + 延迟/测试。
 func (a *app) proxyNode(c *ui.Context, group proxyGroup, name string) {
 	t := c.Theme()
@@ -51,22 +60,31 @@ func (a *app) proxyNode(c *ui.Context, group proxyGroup, name string) {
 	selectable := group.Type == "select"
 	selected := selectable && name == group.Now
 
-	// 选中态和侧栏导航卡统一用方案 B：浅蓝底 + 淡蓝边 + 蓝字。
-	bg := cardBackground(t)
+	// 节点卡片放在白色分组容器内，去边框后不能再白底（会和容器融为一体），
+	// 改用浅灰底 t.Surface 区分；深色下容器是 t.Surface，节点用更深的 t.Background。
+	// hover 时整卡加深作为高亮，选中的浅蓝卡 hover 则加深蓝。
+	bg := nodeCardBackground(t)
 	fg := t.Text
 	muted := t.TextMuted
-	border := t.Border
 	chipBg := t.SurfaceHover
 	if selected {
 		bg = t.Accent.Alpha(0.10)
 		fg = t.Accent
 		muted = t.Accent
-		border = t.Accent.Alpha(0.35)
 		chipBg = t.Accent.Alpha(0.18)
 	}
 
-	cardBtn := ui.ButtonBase(c).Label(name).Width(180).Padding(6, 10).Radius(10).Background(bg).
-		Border(1, border).Cursor(ui.CursorPointer)
+	cardBtn := ui.ButtonBase(c).Label(name).Width(180).Padding(6, 10).Radius(10).Cursor(ui.CursorPointer)
+	if cardBtn.Hovered() {
+		if selected {
+			bg = t.Accent.Alpha(0.18)
+			chipBg = t.Accent.Alpha(0.28)
+		} else {
+			bg = t.SurfaceHover
+			chipBg = t.SurfacePressed // 卡片变灰后，udp 标签和延迟按钮的底要比卡片更深才看得见
+		}
+	}
+	cardBtn.Background(bg)
 	cardBtn.Children(func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			// 第一行：节点名 + 右上角下载速度。速度标签本身是按钮，点击可重新测该节点。
@@ -183,8 +201,9 @@ func selectProxySerialized(cl *meowClient, group, proxy string) error {
 }
 
 // sortedProxyNames 返回一份排好序的节点名副本，不改动组内原始顺序。
-// mode 0 按名称（默认）；mode 1 按延迟从小到大，未测速/失败的节点排在末尾并按名称排。
-func sortedProxyNames(proxiesInGroup []string, infos map[string]proxyInfo, mode int) []string {
+// mode 0 按名称（默认）；mode 1 按延迟从小到大，未测速/失败的节点排在末尾并按名称排；
+// mode 2 按下载速度从大到小，没测过速度的排在末尾并按名称排。
+func sortedProxyNames(proxiesInGroup []string, infos map[string]proxyInfo, speeds map[string]float64, mode int) []string {
 	names := append([]string(nil), proxiesInGroup...)
 	if mode == 1 {
 		sort.SliceStable(names, func(i, j int) bool {
@@ -200,6 +219,24 @@ func sortedProxyNames(proxiesInGroup []string, infos map[string]proxyInfo, mode 
 				return names[i] < names[j]
 			}
 			return di < dj
+		})
+		return names
+	}
+	if mode == 2 {
+		sort.SliceStable(names, func(i, j int) bool {
+			si, oki := speeds[names[i]]
+			sj, okj := speeds[names[j]]
+			// 没测过速度的统一排到最后，彼此按名称。
+			if !oki || !okj {
+				if !oki && !okj {
+					return names[i] < names[j]
+				}
+				return oki
+			}
+			if si == sj {
+				return names[i] < names[j]
+			}
+			return si > sj
 		})
 		return names
 	}
@@ -352,7 +389,7 @@ func (a *app) proxyGroupCard(c *ui.Context, group proxyGroup) {
 				})
 			}
 			ui.Box(c).Width(4)
-			smallIconButton(c, t, tr("proxy.group.test"), iconZap, func() {
+			smallIconButton(c, t, tr("proxy.group.test"), iconRefresh, func() {
 				a.testGroupProxies(group)
 			})
 			ui.Box(c).Width(4)
@@ -377,7 +414,7 @@ func (a *app) proxyGroupCard(c *ui.Context, group proxyGroup) {
 		if collapsed {
 			return
 		}
-		names := sortedProxyNames(group.Proxies, a.proxies, a.proxySort)
+		names := sortedProxyNames(group.Proxies, a.proxies, a.nodeSpeeds, a.proxySort)
 		// 标题栏“超时”开关关掉时隐藏延迟测速失败的节点；默认显示。
 		// 只影响展示，测速/切节点按钮仍可用。
 		if a.hideTimeout {

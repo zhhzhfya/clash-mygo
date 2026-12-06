@@ -27,10 +27,9 @@ func (a *app) sidebarSubscriptionCard(c *ui.Context) {
 		card := ui.Column(c).FillWidth().Gap(8).Padding(10, 12).
 			Label("/subscription").
 			Radius(10).
-			BorderWidth(1, 1, 1, 1).
 			Cursor(ui.CursorPointer)
-		bg, border := sidebarCardNavStyle(t, selected, card.Hovered())
-		card.Background(bg).BorderColor(border)
+		bg := sidebarCardNavStyle(t, selected, card.Hovered())
+		card.Background(bg)
 		if card.Clicked() {
 			a.router.Push("/subscription")
 			a.refresh()

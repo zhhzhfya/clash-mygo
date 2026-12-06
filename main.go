@@ -61,7 +61,6 @@ var (
 
 	// 代理分组卡片右上角按钮图标。
 	iconSearch    = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>`)
-	iconZap       = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>`)
 	iconDownload  = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>`)
 	iconChevronUp = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>`)
 	iconChevronDn = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`)
@@ -139,7 +138,7 @@ type app struct {
 	nodeSpeeds            map[string]float64 // 下载速度，字节/秒
 	failedSpeeds          map[string]bool    // 下载测速失败
 
-	proxySort              int               // 代理页排序：0=按名称（默认），1=按延迟
+	proxySort              int               // 代理页排序：0=按名称（默认），1=按延迟，2=按下载速度
 	hideTimeout            bool              // 代理页是否隐藏测速超时的节点；false=显示（默认）
 	groupSearch            map[string]string // 每个代理组的搜索词
 	groupSearchOpen        map[string]bool   // 每个代理组的搜索框是否展开
@@ -483,6 +482,9 @@ func (a *app) sortedProxyNames() []string {
 }
 
 func (a *app) view(c *ui.Context) {
+	// 每帧基于 MyGo 默认主题复制一份，只调淡边框色：默认 #d9d9de 在白卡片上
+	// 对比过强，1px 边框看起来偏粗。MyGo 每帧重建主题，不影响深/浅色切换。
+	c.SetTheme(softBorderTheme(c.Theme()))
 	t := c.Theme()
 	if a.client == nil || a.client.secret != a.secret {
 		a.client = newMeowClient(meowBaseURL, a.secret)
@@ -622,7 +624,7 @@ func (a *app) titleBar(c *ui.Context) {
 			ui.Text(c, tr("win.sortBy")).TextColor(t.TextMuted).FontSize(12)
 			ui.Box(c).Width(6)
 			// 用共用分段控件（外观同内置 Segmented，但每个 segment 加小手光标）。
-			sortParts := segmentedWithPointer(c, &a.proxySort, tr("proxy.sort.name"), tr("proxy.sort.delay"))
+			sortParts := segmentedWithPointer(c, &a.proxySort, tr("proxy.sort.name"), tr("proxy.sort.delay"), tr("proxy.sort.download"))
 			sortParts.Track.FontSize(12).Label(tr("win.sortBy"))
 			ui.Box(c).Width(10)
 		}
@@ -688,6 +690,19 @@ func (a *app) titleBar(c *ui.Context) {
 		}
 		winBtn(tr("win.close"), iconClose, func() { a.closeWindow() }, true)
 	})
+}
+
+// softBorderTheme 基于当前主题做一份浅边框副本。
+// 只改 Border 颜色：MyGo 的 1px 边框是设备无关像素，在高 DPI 屏上会放大到 2 物理像素，
+// 换成更接近背景的灰能让线在视觉上变细，同时保留主题其余配色与明暗切换。
+func softBorderTheme(t *ui.Theme) *ui.Theme {
+	copy := *t
+	if t.Dark {
+		copy.Border = ui.Hex("#3a3a40") // 原 #3f3f46，略向背景 #27272a 靠拢
+	} else {
+		copy.Border = ui.Hex("#e8e8ec") // 原 #d9d9de，接近白卡片 #ffffff
+	}
+	return &copy
 }
 
 // pageBackground 是右侧内容区背景：浅色用 #f4f4f5（主题 Surface），
