@@ -33,8 +33,9 @@ func (a *app) sidebarTrafficChart() {
 	// 避免每秒 ticker 重建节点导致点击丢失。选中态用响应式属性跟随路由。
 	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 8, 0, 8)).Children(func() {
 		card := ui.ButtonBase().Label("/connections").Style(s.Width(s.Fill), s.Height(92), s.Padding(10, 10, 10, 10),
-			s.Radius(10), s.Cursor(s.CursorPointer), s.Background(a.navBg("/connections")),
-			s.Hover(s.Background(s.Palette.SurfaceHover)))
+			s.Radius(sidebarCardRadius), s.Cursor(s.CursorPointer), s.Background(a.navBg("/connections")),
+			sidebarCardHoverStyle())
+		sidebarSelectedBar(a, card, "/connections")
 		card.Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(6)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {

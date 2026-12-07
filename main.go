@@ -83,7 +83,7 @@ type app struct {
 	sig             appSignals
 	revs            appRevs
 	modeSig         *ui.Signal[int]               // 侧栏模式分段控件信号，持久不重建
-	showTimeoutSig  *ui.Signal[bool]              // 标题栏“显示超时节点”开关信号（与 hideTimeout 反义）
+	showTimeoutSig  *ui.Signal[bool]              // 标题栏“超时”开关信号（与 hideTimeout 反义）
 	groupSearchSigs map[string]*ui.Signal[string] // 每个代理组搜索框的持久信号
 	sidebarWidth    float32
 	client          *meowClient
@@ -638,17 +638,20 @@ func (a *app) titleBar() {
 		// 排序控件只在代理页显示。路由会变化，用 router 的 Path 作为信号驱动 ui.Show。
 		onProxy := func() bool { return a.router.Path() == "/proxy" }
 		ui.Show(onProxy, func() {
-			// “超时 + Switch”：开关默认开＝显示超时节点，关掉则隐藏。
+			// “Switch + 超时”：开关默认开＝显示超时节点，关掉则隐藏。
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-				ui.Text(tr("win.timeoutFilter")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 				showSig := a.showTimeoutSignal()
-				ui.Switch(showSig, tr("win.showTimeout")).Style(style.Cursor(style.CursorPointer)).
+				ui.Switch(showSig, tr("win.timeoutFilter")).Style(style.FontSize(12),
+					style.TextColor(style.Palette.TextMuted), style.Cursor(style.CursorPointer)).
 					OnChange(func() {
 						a.hideTimeout = !showSig.Peek()
 						a.bumpUI() // 同步信号并重建代理页；源字段已写回，不会被弹回
 					})
 			})
-			ui.Box().Style(style.Width(10))
+			// “超时”和“排序”之间的细竖线分隔符。
+			ui.Row().Style(style.Padding(0, 8), style.Align(style.Center)).Children(func() {
+				ui.Box().Style(style.Width(1), style.Height(12), style.Background(style.Palette.Border))
+			})
 
 			ui.Text(tr("win.sortBy")).Style(style.TextColor(style.Palette.TextMuted), style.FontSize(12))
 			ui.Box().Style(style.Width(6))

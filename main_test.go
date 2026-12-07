@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"image"
 	"image/png"
 	"testing"
 	"time"
@@ -453,11 +454,11 @@ func TestTimeoutFilterToggle(t *testing.T) {
 	if a.hideTimeout {
 		t.Error("timeout nodes should be shown by default")
 	}
-	if _, ok := tt.AccessNamed("显示超时节点"); !ok {
+	if _, ok := tt.AccessNamed("超时"); !ok {
 		t.Errorf("timeout switch missing, texts %q", tt.Texts())
 	}
 	// 关掉开关后隐藏超时节点。
-	if err := tt.Click("显示超时节点"); err != nil {
+	if err := tt.Click("超时"); err != nil {
 		t.Fatalf("click timeout switch: %v", err)
 	}
 	if !a.hideTimeout {
@@ -480,7 +481,7 @@ func TestTimeoutFilterToggle(t *testing.T) {
 		t.Errorf("normal node should remain visible, texts %q", tt2.Texts())
 	}
 	// 再打开开关恢复显示。
-	if err := tt2.Click("显示超时节点"); err != nil {
+	if err := tt2.Click("超时"); err != nil {
 		t.Fatalf("click timeout switch again: %v", err)
 	}
 	if a.hideTimeout {
@@ -582,5 +583,151 @@ func TestProxySortSegmentedClick(t *testing.T) {
 	}
 	if got := a.I(&a.proxySort).Peek(); got != 1 {
 		t.Errorf("sort signal = %d, want 1", got)
+	}
+}
+
+// 侧栏导航卡 hover 的预期效果：白色底 + 周围阴影（卡片浮起），不是浅蓝高亮。
+func TestSidebarNavCardHoverWhiteWithShadow(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	info, ok := tt.AccessNamed("/settings")
+	if !ok {
+		t.Fatalf("settings nav card not found")
+	}
+	sample := func(p image.Point) [3]uint32 {
+		img := tt.Image()
+		r, g, b, _ := img.At(p.X, p.Y).RGBA()
+		return [3]uint32{r >> 8, g >> 8, b >> 8}
+	}
+	// 卡片内部顶部 padding 空白区（避开文字/图标）：hover 后应保持白色，不能变浅蓝。
+	inside := image.Pt(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y)+4)
+	// 卡片正下方外侧：hover 后应出现阴影而变暗。
+	below := image.Pt(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y+info.Bounds.H)+2)
+
+	insideBefore := sample(inside)
+	belowBefore := sample(below)
+	tt.MoveTo(info.Bounds.Center())
+	insideAfter := sample(inside)
+	belowAfter := sample(below)
+
+	// 1) hover 后卡片内部仍是白色，不是主题蓝。
+	if insideAfter[0] < 245 || insideAfter[1] < 245 || insideAfter[2] < 245 {
+		t.Errorf("hover background should stay white, got (%d,%d,%d) [before (%d,%d,%d)]",
+			insideAfter[0], insideAfter[1], insideAfter[2], insideBefore[0], insideBefore[1], insideBefore[2])
+	}
+	// 2) hover 后卡片周围出现阴影：外侧像素明显变暗。
+	if belowBefore[0]-belowAfter[0] < 8 {
+		t.Errorf("hover shadow not visible: below (%d,%d,%d -> %d,%d,%d)",
+			belowBefore[0], belowBefore[1], belowBefore[2], belowAfter[0], belowAfter[1], belowAfter[2])
+	}
+
+	// 连接卡（流量图）和订阅卡也是侧栏导航卡，hover 必须同样是白底 + 阴影，
+	// 不能残留旧的 SurfaceHover 灰底。
+	for _, name := range []string{"/connections", "/subscription"} {
+		info, ok := tt.AccessNamed(name)
+		if !ok {
+			t.Errorf("%s card not found", name)
+			continue
+		}
+		bg := image.Pt(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y)+4)
+		sh := image.Pt(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y+info.Bounds.H)+2)
+		bgBefore, shBefore := sample(bg), sample(sh)
+		tt.MoveTo(info.Bounds.Center())
+		bgAfter, shAfter := sample(bg), sample(sh)
+		if bgAfter[0] < 245 || bgAfter[1] < 245 || bgAfter[2] < 245 {
+			t.Errorf("%s hover background should stay white, got (%d,%d,%d) [before (%d,%d,%d)]",
+				name, bgAfter[0], bgAfter[1], bgAfter[2], bgBefore[0], bgBefore[1], bgBefore[2])
+		}
+		if shBefore[0]-shAfter[0] < 8 {
+			t.Errorf("%s hover shadow not visible: below (%d,%d,%d -> %d,%d,%d)",
+				name, shBefore[0], shBefore[1], shBefore[2], shAfter[0], shAfter[1], shAfter[2])
+		}
+	}
+}
+
+// 选中态侧栏卡：白底 + 左侧 2px 蓝色边框；未选中卡白底无蓝边。
+func TestSidebarNavCardSelectedWhiteWithBlueBorder(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	img := tt.Image()
+	sample := func(info ui.AccessInfo, dx int) [3]uint32 {
+		r, g, b, _ := img.At(int(info.Bounds.X)+dx, int(info.Bounds.Y+info.Bounds.H/2)).RGBA()
+		return [3]uint32{r >> 8, g >> 8, b >> 8}
+	}
+	selected, ok := tt.AccessNamed("/proxy")
+	if !ok {
+		t.Fatalf("selected /proxy card not found")
+	}
+	normal, ok := tt.AccessNamed("/settings")
+	if !ok {
+		t.Fatalf("unselected /settings card not found")
+	}
+
+	// 选中卡：左侧 2px 是主题蓝，内部是白底。
+	blue := sample(selected, 1)
+	if blue[2] < 180 || blue[0] > 120 || blue[1] > 160 {
+		t.Errorf("selected card left border should be blue, got (%d,%d,%d)", blue[0], blue[1], blue[2])
+	}
+	inner := sample(selected, 4)
+	if inner[0] < 245 || inner[1] < 245 || inner[2] < 245 {
+		t.Errorf("selected card background should be white, got (%d,%d,%d)", inner[0], inner[1], inner[2])
+	}
+	// 蓝条是直角矩形，但要上下各缩进一个圆角半径：圆角处不露蓝，
+	// 从圆角内侧开始才是完整的 2px 蓝条，不能像以前那样顶出卡片。
+	atY := func(info ui.AccessInfo, dx, dy int) [3]uint32 {
+		r, g, b, _ := img.At(int(info.Bounds.X)+dx, int(info.Bounds.Y)+dy).RGBA()
+		return [3]uint32{r >> 8, g >> 8, b >> 8}
+	}
+	isBlue := func(c [3]uint32) bool { return c[2] > 180 && c[0] < 120 && c[1] < 160 }
+	for _, dy := range []int{0, 1, 2, int(selected.Bounds.H) - 1} {
+		if c := atY(selected, 1, dy); isBlue(c) {
+			t.Errorf("selected bar should stay inside rounded corners: at y+%d = (%d,%d,%d), don't want blue", dy, c[0], c[1], c[2])
+		}
+	}
+	inset := int(sidebarCardRadius)
+	for _, dy := range []int{inset + 2, int(selected.Bounds.H) - inset - 2} {
+		if c := atY(selected, 1, dy); !isBlue(c) {
+			t.Errorf("selected bar should be rectangular inside corners: at y+%d = (%d,%d,%d), want blue", dy, c[0], c[1], c[2])
+		}
+	}
+	// 未选中卡：左侧无蓝边，内部白底。
+	normalEdge := sample(normal, 1)
+	if isBlue(normalEdge) {
+		t.Errorf("unselected card should not have blue left border, got (%d,%d,%d)",
+			normalEdge[0], normalEdge[1], normalEdge[2])
+	}
+
+	// 切换路由后蓝条应跟随选中卡（Watch 触发重绘）。
+	a.router.Push("/settings")
+	a.bumpBar()
+	tt.Frame()
+	img = tt.Image()
+	atY = func(info ui.AccessInfo, dx, dy int) [3]uint32 {
+		r, g, b, _ := img.At(int(info.Bounds.X)+dx, int(info.Bounds.Y)+dy).RGBA()
+		return [3]uint32{r >> 8, g >> 8, b >> 8}
+	}
+	proxyNow, _ := tt.AccessNamed("/proxy")
+	settingsNow, _ := tt.AccessNamed("/settings")
+	if isBlue(atY(proxyNow, 1, int(proxyNow.Bounds.H)/2)) {
+		t.Errorf("bar should leave /proxy after route switch")
+	}
+	if !isBlue(atY(settingsNow, 1, int(settingsNow.Bounds.H)/2)) {
+		t.Errorf("bar should move to /settings after route switch")
 	}
 }

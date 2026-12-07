@@ -20,9 +20,10 @@ func (a *app) sidebarSubscriptionCard() {
 		return a.profiles.Active
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 8, 0, 8)).Children(func() {
-		card := ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(10, 12), s.Radius(10), s.Cursor(s.CursorPointer),
+		card := ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(10, 12), s.Radius(sidebarCardRadius), s.Cursor(s.CursorPointer),
 			s.Background(a.navBg("/subscription")),
-			s.Hover(s.Background(s.Palette.SurfaceHover))).Label("/subscription")
+			sidebarCardHoverStyle()).Label("/subscription")
+		sidebarSelectedBar(a, card, "/subscription")
 		card.OnClick(func() {
 			a.router.Push("/subscription")
 			a.refresh()

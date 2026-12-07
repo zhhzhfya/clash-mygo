@@ -33,3 +33,6 @@ clash-mygo.exe
 /.idea
 /.workbuddy
 /.agents
+/glass-demo
+*.exe
+*.exe~

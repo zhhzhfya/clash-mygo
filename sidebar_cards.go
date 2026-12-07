@@ -29,27 +29,55 @@ func (a *app) navTextColor(route string, normal s.Color) func() s.Color {
 	return func() s.Color { return sidebarNavTextColor(a.sidebarActive(route), normal) }
 }
 
-// sidebarCardNavStyle 返回导航小卡片在选中/hover 状态下的背景色。
-// 卡片不画边框，靠侧栏灰底与白/深色卡片的色差区分；选中态用 Accent 10%，
-// hover 用 SurfaceHover。全部是主题令牌，跟随深色/浅色切换。
+// sidebarCardRadius 是侧栏小卡片的圆角半径。选中蓝条要按这个半径上下缩进，
+// 否则会从卡片圆角外侧露出来，看起来像上下各多了一截。
+const sidebarCardRadius = 10
+
+// sidebarSelectedBarPixels 是选中标识蓝条的物理像素宽度。
+// 用 2/p.Scale() 换算成 DIP，保证在任何 Windows 缩放下都恰好是 2 个物理像素。
+const sidebarSelectedBarPixels = 4
+
+// sidebarCardNavStyle 返回导航小卡片的常态背景色：一律白底（主题 Background），
+// 选中态不再用浅蓝底。选中标识改由左侧 2px 蓝色直角条 + 蓝色文字/图标承担。
+// hover 态由 sidebarCardHoverStyle 统一处理：白底 + 阴影，让卡片浮起。
 func sidebarCardNavStyle(selected, hovered bool) s.Color {
-	if selected {
-		return s.Palette.Accent.Alpha(0.10)
-	}
-	if hovered {
-		return s.Palette.SurfaceHover
-	}
 	return cardBackground()
 }
 
-// sidebarNavTextColor 把卡片内文字/图标在选中时统一染成主题蓝（方案 B）。
-// sidebarCardHoverBackground 是 hover 态的底色。s.Hover 里的属性必须是常量，
-// Palette 令牌本身会跟随主题，所以这里直接返回令牌色而不是函数。
-func sidebarCardHoverBackground(selected bool) s.Color {
-	if selected {
-		return s.Palette.Accent.Alpha(0.18)
-	}
-	return s.Palette.SurfaceHover
+// sidebarSelectedBar 在卡片左侧画一条 2 个物理像素宽的直角蓝条作为选中标识。
+// 不用 BorderWidth/BorderColor 是因为 border 沿卡片圆角绘制，上下端会变成斜尖；
+// Draw 在背景之后、子节点之前执行，用 radius=0 的 Fill 画直角矩形，不受圆角影响。
+// 但卡片本身有圆角，蓝条必须上下各缩进一个圆角半径，不能顶到卡片外。
+// 这些卡片不随 ui.Dynamic 重建，路由变化时用 Watch 主动触发重绘。
+func sidebarSelectedBar(a *app, card ui.Element, route string) {
+	card.Draw(func(p *ui.Painter, r ui.Rect) {
+		if !a.sidebarActive(route) {
+			return
+		}
+		inset := float32(sidebarCardRadius)
+		h := r.H - 2*inset
+		if h <= 0 {
+			return
+		}
+		scale := p.Scale()
+		if scale <= 0 {
+			return
+		}
+		w := float32(sidebarSelectedBarPixels) / scale
+		p.Fill(ui.Rect{X: r.X, Y: r.Y + inset, W: w, H: h}, s.Palette.Accent, 1)
+	})
+	ui.Watch(func() string { return a.router.Path() }, func(_, _ string) { card.Repaint() })
+}
+
+// sidebarCardHoverStyle 是左侧导航卡的 hover 态：白色背景 + 四周柔和阴影，
+// 让卡片在鼠标下"浮起"。底色跟随主题令牌（浅色纯白、深色深底），阴影让
+// 白底卡片从侧栏灰底上凸显出来。s.Hover 里的属性必须是常量，不能用响应式
+// 函数，所以用 Palette/LightDark 令牌。
+func sidebarCardHoverStyle() s.Attr {
+	return s.Hover(
+		s.Background(cardBackground()),
+		s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 5, Spread: 0, Color: s.RGBA(0, 0, 0, 0.16)}),
+	)
 }
 
 func sidebarNavTextColor(selected bool, normal s.Color) s.Color {
@@ -63,7 +91,7 @@ func sidebarNavTextColor(selected bool, normal s.Color) s.Color {
 // 底部留 0，让连续卡片之间保持 8px 间距；最后一张流量图自己用四周 8px。
 func sidebarCard(fn func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 8, 0, 8)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Background(cardBackground()), s.Radius(10)).
+		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Background(cardBackground()), s.Radius(sidebarCardRadius)).
 			Children(fn)
 	})
 }
@@ -126,9 +154,10 @@ func (a *app) sidebarNavCard(id string, icon *ui.SVG, label string, last bool) {
 		bottom = 8
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 8, bottom, 8)).Children(func() {
-		row := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Padding(10, 12), s.Radius(10), s.Cursor(s.CursorPointer),
+		row := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Padding(10, 12), s.Radius(sidebarCardRadius), s.Cursor(s.CursorPointer),
 			s.Background(a.navBg(id)),
-			s.Hover(s.Background(s.Palette.SurfaceHover))).Label(id)
+			sidebarCardHoverStyle()).Label(id)
+		sidebarSelectedBar(a, row, id)
 
 		row.OnClick(func() {
 			a.router.Push(id)
@@ -146,9 +175,10 @@ func (a *app) sidebarNavCard(id string, icon *ui.SVG, label string, last bool) {
 // 点击卡片任意空白处跳到代理页；选中/hover 配色与其余导航卡一致。
 func (a *app) sidebarProxyGroupCard() {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 8, 0, 8)).Children(func() {
-		card := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(10, 12), s.Radius(10), s.Cursor(s.CursorPointer),
+		card := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(10, 12), s.Radius(sidebarCardRadius), s.Cursor(s.CursorPointer),
 			s.Background(a.navBg("/proxy")),
-			s.Hover(s.Background(s.Palette.SurfaceHover))).Label("/proxy")
+			sidebarCardHoverStyle()).Label("/proxy")
+		sidebarSelectedBar(a, card, "/proxy")
 
 		card.OnClick(func() {
 			a.router.Push("/proxy")
@@ -203,9 +233,10 @@ func (a *app) sidebarSwitchCards() {
 // sidebarSystemProxyCard 是系统代理开关小卡片，和概览页共用 a.systemProxy / applySystemProxy。
 // 用方案 B 浅蓝底选中态：浅蓝底上 Switch 的蓝轨道仍能看清，不像实心蓝底那样被吞掉。
 func (a *app) sidebarSystemProxyCard() {
-	card := ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(6), s.Padding(8, 8), s.Radius(10), s.Cursor(s.CursorPointer),
+	card := ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(6), s.Padding(8, 8), s.Radius(sidebarCardRadius), s.Cursor(s.CursorPointer),
 		s.Background(a.navBg("/overview")),
-		s.Hover(s.Background(s.Palette.SurfaceHover))).Label("/overview")
+		sidebarCardHoverStyle()).Label("/overview")
+	sidebarSelectedBar(a, card, "/overview")
 
 	// Switch 自己消费点击，不会冒泡到这里。
 	card.OnClick(func() {
@@ -223,9 +254,10 @@ func (a *app) sidebarSystemProxyCard() {
 // sidebarTunCard 是虚拟网卡（TUN）开关小卡片，和系统代理卡同款样式。
 // 点卡片空白处进入 /tun 设置页，点 Switch 只切换内核 TUN 开关。
 func (a *app) sidebarTunCard() {
-	card := ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(6), s.Padding(8, 8), s.Radius(10), s.Cursor(s.CursorPointer),
+	card := ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(6), s.Padding(8, 8), s.Radius(sidebarCardRadius), s.Cursor(s.CursorPointer),
 		s.Background(a.navBg("/tun")),
-		s.Hover(s.Background(s.Palette.SurfaceHover))).Label("/tun")
+		sidebarCardHoverStyle()).Label("/tun")
+	sidebarSelectedBar(a, card, "/tun")
 
 	// Switch 自己消费点击，不会冒泡到这里。
 	card.OnClick(func() {
