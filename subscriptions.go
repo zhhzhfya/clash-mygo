@@ -6,113 +6,127 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) subscriptionPage(c *ui.Context) {
-	ui.Scroll(c).Fill().Padding(12, 10, 20, 10).Gap(10).Children(func() {
-		card(c, tr("sub.add.title"), func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c, &a.subName).Placeholder(tr("sub.name")).Width(150).FontSize(12)
-				ui.TextInput(c, &a.subURL).Placeholder(tr("sub.url")).Grow(1).FontSize(12)
-				ui.TextInput(c, &a.subInterval).Placeholder(tr("sub.interval")).Width(130).FontSize(12)
-				if ui.PrimaryButton(c, tr("sub.add")).FontSize(12).Clicked() {
-					a.addSubscription()
-				}
+func (a *app) subscriptionPage() {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12, 10, 20, 10), s.Gap(10)).Children(func() {
+		// MyGo 1.0 视图只构建一次：档案列表/选中态由 ui 信号驱动重建。
+		ui.Dynamic(func() {
+			a.revs.ui.Get()
+			card(tr("sub.add.title"), func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					a.input(&a.subName).Placeholder(tr("sub.name")).Style(s.Width(150), s.FontSize(12))
+					a.input(&a.subURL).Placeholder(tr("sub.url")).Style(s.Grow(1), s.FontSize(12))
+					a.input(&a.subInterval).Placeholder(tr("sub.interval")).Style(s.Width(130), s.FontSize(12))
+					ui.PrimaryButton(tr("sub.add")).Style(s.FontSize(12)).OnClick(func() {
+						a.addSubscription()
+					})
+				})
 			})
-		})
 
-		card(c, tr("sub.list.title"), func() {
-			// 每张卡片是一份独立配置；本地配置永远排在第一位。
-			ui.Row(c).Wrap().Gap(10).Children(func() {
-				a.profileCard(c, localProfile, profile{Name: localProfile})
-				for _, p := range a.profiles.Profiles {
-					a.profileCard(c, p.Name, p)
-				}
+			card(tr("sub.list.title"), func() {
+				// 每张卡片是一份独立配置；本地配置永远排在第一位。
+				ui.Row().Style(s.Wrap(true), s.Gap(10)).Children(func() {
+					a.profileCard(localProfile, profile{Name: localProfile})
+					for _, p := range a.profiles.Profiles {
+						a.profileCard(p.Name, p)
+					}
+				})
 			})
 		})
 	})
 }
 
 // profileCard 画一份配置档案：点击卡片切换并重启 meow；远程档案可刷新/删除。
-func (a *app) profileCard(c *ui.Context, name string, p profile) {
-	t := c.Theme()
+func (a *app) profileCard(name string, p profile) {
 	active := a.profiles.Active == name || (a.profiles.Active == "" && name == localProfile)
 
 	// 和节点卡同款：白容器里用浅灰底区分，不画边框；选中浅蓝底 + 蓝字。
 	// hover 时整卡加深，内部小按钮的 hover 底再深一档。
-	bg := nodeCardBackground(t)
-	fg := t.Text
-	muted := t.TextMuted
-	tagBg := t.SurfaceHover
-	tagFg := t.TextMuted
-	hoverBg := t.SurfacePressed
+	bg := nodeCardBackground()
+	fg := s.Palette.Text
+	muted := s.Palette.TextMuted
+	tagBg := s.Palette.SurfaceHover
+	tagFg := s.Palette.TextMuted
+	hoverBg := s.Palette.SurfacePressed
 	if active {
-		bg = t.Accent.Alpha(0.10)
-		fg = t.Accent
-		muted = t.Accent
-		tagBg = t.Accent.Alpha(0.18)
-		tagFg = t.Accent
-		hoverBg = t.Accent.Alpha(0.28)
+		bg = s.Palette.Accent.Alpha(0.10)
+		fg = s.Palette.Accent
+		muted = s.Palette.Accent
+		tagBg = s.Palette.Accent.Alpha(0.18)
+		tagFg = s.Palette.Accent
+		hoverBg = s.Palette.Accent.Alpha(0.28)
 	}
 
-	btn := ui.ButtonBase(c).Label(trf("sub.card.label", profileDisplayName(name))).
-		Width(240).Height(100).Padding(12, 12).Radius(10).
-		Cursor(ui.CursorPointer)
-	if btn.Hovered() {
-		if active {
-			bg = t.Accent.Alpha(0.18)
-			tagBg = t.Accent.Alpha(0.28)
-			hoverBg = t.Accent.Alpha(0.35)
-		} else {
-			bg = t.SurfaceHover
-			tagBg = t.SurfacePressed
-			hoverBg = t.SurfacePressed
+	// v0 每帧读 Hovered() 同时改卡片和内部标签底色；v1 用 hover 信号 + 函数式属性保持联动。
+	hover := ui.NewSignal(false)
+	cardBg := func() s.Color {
+		if hover.Get() {
+			if active {
+				return s.Palette.Accent.Alpha(0.18)
+			}
+			return s.Palette.SurfaceHover
 		}
+		return bg
 	}
-	btn.Background(bg)
+	tagBackground := func() s.Color {
+		if hover.Get() {
+			if active {
+				return s.Palette.Accent.Alpha(0.28)
+			}
+			return s.Palette.SurfacePressed
+		}
+		return tagBg
+	}
+	// 小按钮自身 hover 时才显示：选中档案用深一档蓝，其余用按下的灰色。
+	innerHoverBg := hoverBg
+	if active {
+		innerHoverBg = s.Palette.Accent.Alpha(0.35)
+	}
+
+	btn := ui.ButtonBase().Label(trf("sub.card.label", profileDisplayName(name))).
+		Style(s.Width(240), s.Height(100), s.Padding(12, 12), s.Radius(10), s.Cursor(s.CursorPointer),
+			s.Background(cardBg))
+	btn.OnHover(func(in bool) { hover.Set(in) })
 
 	btn.Children(func() {
-		ui.Column(c).Fill().Gap(8).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
 			// 名称 + 使用中标记
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, profileDisplayName(name)).Bold().FontSize(15).SingleLine().Grow(1).TextColor(fg)
-					if active {
-						// “使用中”用醒目绿色强调当前档案，和蓝色卡片标题区分开。
-						ui.Text(c, tr("sub.active")).FontSize(12).TextColor(t.Success).
-							Background(t.Success.Alpha(0.14)).Radius(4).Padding(0, 4)
-					}
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				ui.Text(profileDisplayName(name)).Style(s.FontWeight(s.Bold), s.FontSize(15), s.SingleLine(true), s.Grow(1), s.TextColor(fg))
+				if active {
+					// “使用中”用醒目绿色强调当前档案，和蓝色卡片标题区分开。
+					ui.Text(tr("sub.active")).Style(s.FontSize(12), s.TextColor(s.Palette.Success), s.Background(s.Palette.
+						Success.Alpha(0.14)), s.Radius(4), s.Padding(0, 4))
+				}
 			})
 
 			// 远程/本地 + 更新时间
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				tag := tr("sub.local")
 				if p.URL != "" {
 					tag = tr("sub.remote")
 				}
-				ui.Text(c, tag).FontSize(11).TextColor(tagFg).Background(tagBg).Radius(4).Padding(0, 4)
-				ui.Text(c, formatRelative(p.LastUpdated)).FontSize(11).TextColor(muted)
+				ui.Text(tag).Style(s.FontSize(11), s.TextColor(tagFg), s.Background(tagBackground), s.Radius(4), s.Padding(0, 4))
+				ui.Text(formatRelative(p.LastUpdated)).Style(s.FontSize(11), s.TextColor(muted))
 			})
 
 			// 统计 + 操作按钮
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, trf("sub.counts", p.ProxyCount, p.GroupCount, p.RuleCount)).FontSize(11).TextColor(muted)
-				ui.Box(c).Grow(1).Height(1)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(trf("sub.counts", p.ProxyCount, p.GroupCount, p.RuleCount)).Style(s.FontSize(11), s.TextColor(muted))
+				ui.Box().Style(s.Grow(1), s.Height(1))
 				if p.URL != "" {
 					smallBtn := func(label string, fn func()) {
-						b := ui.ButtonBase(c).Label(label).Cursor(ui.CursorPointer).Padding(2, 6).Radius(4)
-						hovered := b.Hovered()
-						if hovered {
-							b.Background(hoverBg)
-						} else {
-							b.Background(ui.Color{})
-						}
+						b := ui.ButtonBase().Label(label).Style(s.Cursor(s.CursorPointer), s.Padding(2, 6), s.Radius(4),
+							s.Background(s.Color{}), s.Hover(s.Background(innerHoverBg)))
 						// 浅蓝底上操作按钮保持蓝色文字即可，hover 只是底色加深。
-						if b.Children(func() {
-							ui.Text(c, label).FontSize(11).TextColor(fg)
-						}).Clicked() {
+						b.Children(func() {
+							ui.Text(label).Style(s.FontSize(11), s.TextColor(fg))
+						}).OnClick(func() {
 							fn()
-						}
+						})
 					}
 					smallBtn(tr("sub.refresh"), func() { a.refreshSubscription(p.Name) })
 					smallBtn(tr("sub.delete"), func() { a.deleteSubscription(p.Name) })
@@ -120,9 +134,9 @@ func (a *app) profileCard(c *ui.Context, name string, p profile) {
 			})
 		})
 	})
-	if btn.Clicked() {
+	btn.OnClick(func() {
 		a.switchProfile(name, false)
-	}
+	})
 }
 
 func formatRelative(sec int64) string {

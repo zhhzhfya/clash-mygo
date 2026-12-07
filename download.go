@@ -264,6 +264,7 @@ func (a *app) speedWorker() {
 		updateUI(func() {
 			delete(a.queuedSpeeds, job.name)
 			a.testingSpeeds[job.name] = true
+			a.bumpUI() // 卡片从「排队中」切成「测速中」
 		})
 
 		// 串行段：切路由 + 建连拿响应头 + 还原路由。
@@ -325,6 +326,7 @@ func (a *app) speedWorker() {
 			}
 			a.speedDone++
 			a.setStatus("proxy.speedProgress", a.speedDone, a.speedTotal)
+			a.bumpUI() // 让节点卡片显示测速结果（setStatus 只刷新状态栏）
 		})
 	}
 }
@@ -500,5 +502,6 @@ func (a *app) enqueueSpeedTests(names []string, quiet ...bool) {
 	if !silent {
 		a.setStatus("proxy.speedQueued", added, skipped)
 	}
+	a.bumpUI() // 节点卡片立即切成「排队中」
 	a.ensureSpeedWorkers()
 }

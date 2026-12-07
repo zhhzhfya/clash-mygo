@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -69,18 +70,25 @@ var (
 	iconKernel = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>`)
 	// 内核页「应用」圆形按钮的对勾图标。
 	iconCheck = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg>`)
+	// 状态栏内存占用前的内存条图标。
+	iconMemory = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="10" rx="1"/><path d="M6 11v2M10 11v2M14 11v2M18 11v2"/></svg>`)
 
 	// 左侧标题栏应用图标：默认 app.png，系统代理开启时由 syncAppIcons 换成 app_on.png。
 	appIconSource, _ = ui.DecodeImage(appIconBytes(48))
 )
 
 type app struct {
-	router       *ui.Router
-	tray         *mygo.Tray // 系统托盘，按系统代理状态切换图标
-	sidebarWidth float32
-	client       *meowClient
-	proc         *meowProcess
-	configPath   string // 当前内核加载的 YAML 绝对路径，供内核设置改写后重载
+	router          *ui.Router
+	tray            *mygo.Tray // 系统托盘，按系统代理状态切换图标
+	sig             appSignals
+	revs            appRevs
+	modeSig         *ui.Signal[int]               // 侧栏模式分段控件信号，持久不重建
+	showTimeoutSig  *ui.Signal[bool]              // 标题栏“显示超时节点”开关信号（与 hideTimeout 反义）
+	groupSearchSigs map[string]*ui.Signal[string] // 每个代理组搜索框的持久信号
+	sidebarWidth    float32
+	client          *meowClient
+	proc            *meowProcess
+	configPath      string // 当前内核加载的 YAML 绝对路径，供内核设置改写后重载
 
 	secret     string
 	status     string
@@ -145,8 +153,7 @@ type app struct {
 	groupCollapsed         map[string]bool   // 每个代理组是否折叠
 	ruleType, rulePayload  string
 	ruleTarget, ruleFilter string
-	rulePageIndex          int          // 规则分页，从 0 开始
-	ruleListState          ui.ListState // 规则表格状态：列宽、滚动位置等，必须持久化
+	rulePageIndex          int // 规则分页，从 0 开始
 
 	// 连接页状态
 	connTab, connSort, connPageIndex int
@@ -196,6 +203,8 @@ func (a *app) setStatus(key string, args ...any) {
 	a.statusKey = key
 	a.statusArgs = args
 	a.status = trf(key, args...)
+	// MyGo 1.0 视图只构建一次，状态文案靠 bar 信号重建。
+	a.bumpBar()
 }
 
 // setRawStatus 设置已翻译好的状态文案（如 meow 启动提示），不参与语言切换。
@@ -203,6 +212,7 @@ func (a *app) setRawStatus(msg string) {
 	a.statusKey = ""
 	a.statusArgs = nil
 	a.status = msg
+	a.bumpBar()
 }
 
 // statusText 返回按当前语言渲染的状态栏文案。
@@ -214,10 +224,13 @@ func (a *app) statusText() string {
 }
 
 // setUpdateStatus 记录更新状态文案的 i18n key，切换语言后同步刷新。
+// v1 保留式视图下必须显式 bumpUI，否则设置页的 ui.Dynamic 不会重建，
+// 用户看不到“正在检查 / 发现新版本 / 下载进度”等状态。
 func (a *app) setUpdateStatus(key string, args ...any) {
 	a.updateStatusKey = key
 	a.updateStatusArgs = args
 	a.updateStatus = trf(key, args...)
+	a.bumpUI()
 }
 
 // updateStatusText 返回按当前语言渲染的更新状态文案。
@@ -356,6 +369,7 @@ func (a *app) refresh(keepStatus ...bool) {
 				// 否则紧接着的“已连接 <地址>”会盖掉用户刚做的操作提示。
 				a.setStatus("status.connected", meowBaseURL)
 			}
+			a.bumpAll()
 		})
 	}()
 }
@@ -413,11 +427,8 @@ func (a *app) startConnectionsTicker() {
 			mygo.RunOnMain(func() {
 				a.connections = conns
 				a.connCount = len(conns)
-				if a.router.Path() != "/rule" {
-					for _, w := range mygo.Windows() {
-						w.Invalidate()
-					}
-				}
+				// 只刷新连接数/流量文本与图表，不重建侧栏节点（避免点击丢失）。
+				a.bumpStats()
 			})
 		}
 	}()
@@ -442,11 +453,8 @@ func (a *app) startTrafficTicker() {
 					return
 				}
 				a.traffic = tr
-				if a.router.Path() != "/rule" {
-					for _, w := range mygo.Windows() {
-						w.Invalidate()
-					}
-				}
+				// 只刷新侧栏流量图与状态栏，不重建侧栏节点（避免点击丢失）。
+				a.bumpStats()
 			})
 		}
 	}()
@@ -481,213 +489,232 @@ func (a *app) sortedProxyNames() []string {
 	return names
 }
 
-func (a *app) view(c *ui.Context) {
-	// 每帧基于 MyGo 默认主题复制一份，只调淡边框色：默认 #d9d9de 在白卡片上
-	// 对比过强，1px 边框看起来偏粗。MyGo 每帧重建主题，不影响深/浅色切换。
-	c.SetTheme(softBorderTheme(c.Theme()))
-	t := c.Theme()
+func (a *app) view() {
+	// 测试里的 app 不一定走 main() 的初始化路径，这里兜底建好信号。
+	if a.revs.ui == nil {
+		a.initSignals()
+	}
+	// MyGo 1.0 的视图只运行一次。用 SetThemes 提供浅/深两套淡边框主题，
+	// 让窗口继续跟随全局外观；不能用 SetTheme，那会让窗口脱离系统外观，
+	// 小太阳按钮调用 mygo.Theme.SetSource 后就不会更新这个窗口。
+	c := ui.Current()
+	c.SetThemes(softBorderTheme(ui.LightTheme()), softBorderTheme(ui.DarkTheme()))
 	if a.client == nil || a.client.secret != a.secret {
 		a.client = newMeowClient(meowBaseURL, a.secret)
 	}
 	// 整体结构：顶部整条标题栏 + 中间 Split（左右）+ 底部整条状态栏。
 	// 标题栏、状态栏贯穿左右各自成整体，Split 只控制中间的左右分栏。
-	ui.Column(c).Fill().Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 		// 顶部标题栏：整条可拖动/双击最大化，左侧应用名，右侧排序/工具/窗口按钮。
-		a.titleBar(c)
+		a.titleBar()
 
 		// 中间：Split 占满标题栏与状态栏之间的剩余高度。
-		// MyGo Split 自身只保证拖到 40 DIP；这里钳到 200，避免三段模式按钮的文字被挤成省略号。
-		ui.Split(c, &a.sidebarWidth, func() {
+		// 侧栏宽度用信号保存，拖到 40 DIP 以下时钳到 200，避免三段按钮文字被挤成省略号。
+		ui.Split(a.F(&a.sidebarWidth), func() {
 			// 左列整列用和 Sidebar 一致的灰底，卡片外围才不会露出窗口白底。
-			// 原侧栏导航项已全部改造成下方的小卡片，这里不再渲染 Sidebar。
-			ui.Column(c).Fill().Background(t.Surface).Children(func() {
-				// 侧边栏小卡片：模式切换、系统代理 / 虚拟网卡（同一行）、当前订阅。
-				a.sidebarProxyModeCard(c)
-				a.sidebarSwitchCards(c)
-				a.sidebarSubscriptionCard(c)
-				// 替代原侧栏导航项：代理组（带当前节点）、分组、规则、设置。
-				a.sidebarProxyGroupCard(c)
-				// 实时流量折线图（标题「连接」并显示活动连接数），紧跟在代理组卡片下面。
-				a.sidebarTrafficChart(c)
-				a.sidebarNavCard(c, "/group", iconGroup, tr("nav.group"), false)
-				a.sidebarNavCard(c, "/rule", iconRule, tr("nav.rule"), false)
-				a.sidebarNavCard(c, "/kernel", iconKernel, tr("nav.kernel"), false)
-				a.sidebarNavCard(c, "/settings", iconSetting, tr("nav.settings"), true)
+			// 侧栏卡片只建一次：选中态/数据用响应式属性与函数式文本更新，
+			// 不再整体重建，避免每秒轮询时点击瞬间节点被销毁造成点击丢失。
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Surface)).Children(func() {
+				a.sidebarProxyModeCard()
+				a.sidebarSwitchCards()
+				a.sidebarSubscriptionCard()
+				a.sidebarProxyGroupCard()
+				a.sidebarTrafficChart()
+				a.sidebarNavCard("/group", iconGroup, tr("nav.group"), false)
+				a.sidebarNavCard("/rule", iconRule, tr("nav.rule"), false)
+				a.sidebarNavCard("/kernel", iconKernel, tr("nav.kernel"), false)
+				a.sidebarNavCard("/settings", iconSetting, tr("nav.settings"), true)
 			})
 		}, func() {
-			ui.Column(c).Fill().Background(pageBackground(t)).Children(func() {
-				a.router.View(c, func(r *ui.Route) {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pageBackground())).Children(func() {
+				a.router.View(func(r *ui.Route) {
 					switch {
 					case r.Match("/overview"):
 						r.Title(tr("nav.overview"))
-						a.overviewPage(c)
+						a.overviewPage()
 					case r.Match("/proxy"):
 						r.Title(tr("nav.proxy"))
-						a.proxyPage(c)
+						a.proxyPage()
 					case r.Match("/subscription"):
 						r.Title(tr("nav.subscription"))
-						a.subscriptionPage(c)
+						a.subscriptionPage()
 					case r.Match("/group"):
 						r.Title(tr("nav.group"))
-						a.groupPage(c)
+						a.groupPage()
 					case r.Match("/rule"):
 						r.Title(tr("nav.rule"))
-						a.rulePage(c)
+						a.rulePage()
 					case r.Match("/connections"):
 						r.Title(tr("nav.connections"))
-						a.connectionsPage(c)
+						a.connectionsPage()
 					case r.Match("/kernel"):
 						r.Title(tr("nav.kernel"))
-						a.kernelPage(c)
+						a.kernelPage()
 					case r.Match("/tun"):
 						r.Title(tr("nav.tun"))
-						a.tunPage(c)
+						a.tunPage()
 					case r.Match("/settings"):
 						r.Title(tr("nav.settings"))
-						a.settingsPage(c)
+						a.settingsPage()
 					default:
-						simplePage(c, tr("page.notFound.title"), tr("page.notFound.desc"))
+						simplePage(tr("page.notFound.title"), tr("page.notFound.desc"))
 					}
-				}).Fill()
+				}).Style(style.Width(style.Fill), style.Height(style.Fill))
 			})
-		}).Grow(1).SplitReset(250).OnChange(func() {
+		}).Reset(250).Limits(ui.SplitLimits{FirstMin: 200}).Style(style.Grow(1), style.MinWidth(40)).OnChange(func() {
 			if a.sidebarWidth < 200 {
 				a.sidebarWidth = 200
+				a.F(&a.sidebarWidth).Set(200)
 			}
 		})
 
 		// 底部状态栏贯穿左右，仿 VS Code 风格：信息之间用细竖线分隔，
 		// 连接状态前带圆点（连通绿色、断开灰色）。顶部 1px 灰边、背景跟随主题。
-		ui.Row(c).FillWidth().Padding(6, 20, 6, 10).AlignItems(ui.Center).Background(t.Background).
-			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(6, 20, 6, 10), style.Align(style.Center), style.Background(style.Palette.Background), style.BorderColor(style.Palette.
+			Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 			// sep 画一根 1px 竖线，两侧留白，用作信息项之间的分隔。
 			sep := func() {
-				ui.Box(c).Width(10)
-				ui.Box(c).Width(1).Height(12).Background(t.Border)
-				ui.Box(c).Width(10)
+				ui.Box().Style(style.Width(10))
+				ui.Box().Style(style.Width(1), style.Height(12), style.Background(style.Palette.Border))
+				ui.Box().Style(style.Width(10))
 			}
-			ui.Text(c, appDisplayName).TextColor(t.TextMuted).FontSize(12)
+			// 版本号做成圆角按钮，点击跳到设置页并触发检查更新。
+			// ButtonBase 的 Label 只作无障碍名，文字要放进 Children 才会渲染。
+			versionBtn := ui.ButtonBase().Label(Version).Style(style.Padding(2, 7), style.Radius(999),
+				style.Background(style.Palette.Surface), style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text)))
+			versionBtn.Children(func() {
+				ui.Text(Version).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			}).OnClick(func() {
+				a.router.Push("/settings")
+				a.beginCheckUpdate()
+			})
 			sep()
-			ui.Text(c, Version).TextColor(t.TextMuted).FontSize(12)
-			sep()
-			ui.Text(c, a.memText).TextColor(t.TextMuted).FontSize(12)
-			ui.Box(c).Grow(1)
-			// 连接状态：圆点颜色由 a.connected 决定，文字沿用 a.status（会被测速/订阅等操作临时覆盖）。
-			dotColor := t.TextMuted
-			if a.connected {
-				dotColor = t.Success
-			}
-			ui.Text(c, "●").FontSize(10).TextColor(dotColor)
-			ui.Box(c).Width(6)
-			ui.Text(c, a.statusText()).TextColor(t.TextMuted).FontSize(12)
+			ui.Icon(iconMemory).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			ui.Box().Style(style.Width(4))
+			// 内存/连接状态随后台轮询变化，用 stats 信号驱动函数式文本更新，
+			// 不重建节点（状态栏无卡片点击，但保持一致的消息模型）。
+			ui.Text(func() string { a.revs.stats.Get(); a.revs.bar.Get(); return a.memText }).
+				Style(style.TextColor(style.Palette.TextMuted), style.FontSize(12))
+			ui.Box().Style(style.Grow(1))
+			// 连接状态圆点：颜色由 a.connected 决定，用函数式颜色跟随。
+			ui.Text("●").Style(style.FontSize(10), style.TextColor(func() style.Color {
+				a.revs.stats.Get()
+				a.revs.bar.Get()
+				if a.connected {
+					return style.Palette.Success
+				}
+				return style.Palette.TextMuted
+			}))
+			ui.Box().Style(style.Width(6))
+			ui.Text(func() string { a.revs.stats.Get(); a.revs.bar.Get(); return a.statusText() }).
+				Style(style.TextColor(style.Palette.TextMuted), style.FontSize(12))
 		})
 	})
 
 	// 订阅 YAML 查看弹窗，盖在整个窗口之上。
-	a.profileViewDialog(c)
+	a.profileViewDialog()
 }
 
 // titleBar 是贯穿左右的一整条标题栏：左侧应用名，整条可拖动、双击切换最大化，
 // 右上角是排序控件、圆形工具按钮和三个窗口按钮。
-func (a *app) titleBar(c *ui.Context) {
-	t := c.Theme()
-
+func (a *app) titleBar() {
 	// 底部 1px 灰线和状态栏顶边保持一致，把标题栏和内容区分开。
-	bar := ui.Row(c).FillWidth().Height(40).AlignItems(ui.Center).DragWindow().
-		BorderWidth(0, 0, 1, 0).BorderColor(t.Border)
-	if bar.WindowDoubleClicked() {
-		a.toggleMaximize()
-	}
+	bar := ui.Row().Style(style.Width(style.Fill), style.Height(40), style.Align(style.Center), style.BorderColor(style.Palette.
+		Border), style.BorderWidth(0, 0, 1, 0)).DragWindow()
+
+	bar.OnWindowDoubleClick(func() { a.toggleMaximize() })
 	bar.Children(func() {
 		// 左侧应用名：图标 + 应用名。
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 12).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Padding(0, 12)).Children(func() {
 			if appIconSource != nil {
-				ui.Image(c, appIconSource).Width(20).Height(20)
+				ui.Image(func() ui.ImageSource { return appIconSource }).Style(style.Width(20), style.Height(20))
 			}
-			ui.Text(c, appDisplayName).TextColor(t.Accent)
+			ui.Text(appDisplayName).Style(style.TextColor(style.Palette.Accent))
 		})
 
-		ui.Box(c).Grow(1).Height(40)
+		ui.Box().Style(style.Grow(1), style.Height(40))
 
-		// 排序控件只在代理页显示：超时开关 + 描述 + 名称/延迟分段，默认按名称。
-		if a.router.Path() == "/proxy" {
+		// 排序控件只在代理页显示。路由会变化，用 router 的 Path 作为信号驱动 ui.Show。
+		onProxy := func() bool { return a.router.Path() == "/proxy" }
+		ui.Show(onProxy, func() {
 			// “超时 + Switch”：开关默认开＝显示超时节点，关掉则隐藏。
-			show := !a.hideTimeout
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("win.timeoutFilter")).FontSize(12).TextColor(t.TextMuted).SingleLine()
-				if ui.Switch(c, &show).Label(tr("win.showTimeout")).Changed() {
-					a.hideTimeout = !show
-				}
+			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				ui.Text(tr("win.timeoutFilter")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+				showSig := a.showTimeoutSignal()
+				ui.Switch(showSig, tr("win.showTimeout")).Style(style.Cursor(style.CursorPointer)).
+					OnChange(func() {
+						a.hideTimeout = !showSig.Peek()
+						a.bumpUI() // 同步信号并重建代理页；源字段已写回，不会被弹回
+					})
 			})
-			ui.Box(c).Width(10)
+			ui.Box().Style(style.Width(10))
 
-			ui.Text(c, tr("win.sortBy")).TextColor(t.TextMuted).FontSize(12)
-			ui.Box(c).Width(6)
-			// 用共用分段控件（外观同内置 Segmented，但每个 segment 加小手光标）。
-			sortParts := segmentedWithPointer(c, &a.proxySort, tr("proxy.sort.name"), tr("proxy.sort.delay"), tr("proxy.sort.download"))
-			sortParts.Track.FontSize(12).Label(tr("win.sortBy"))
-			ui.Box(c).Width(10)
-		}
+			ui.Text(tr("win.sortBy")).Style(style.TextColor(style.Palette.TextMuted), style.FontSize(12))
+			ui.Box().Style(style.Width(6))
+			sortSig := a.I(&a.proxySort)
+			sortParts := segmentedWithPointer(sortSig, func() {
+				// SegmentedBase 只更新自己的 Signal；排序逻辑读的是字段。
+				// 必须在这里写回，否则 bumpUI 的 syncSignals 会把信号改回旧值。
+				a.proxySort = sortSig.Peek()
+				a.bumpUI()
+			}, false, tr("proxy.sort.name"), tr("proxy.sort.delay"), tr("proxy.sort.download"))
+			sortParts.Group.Style(style.FontSize(12)).Label(tr("win.sortBy"))
+			ui.Box().Style(style.Width(10))
+		})
 
 		// 圆形工具按钮（浅灰圆底 + 深色图标），悬停加深。
 		roundBtn := func(label string, icon *ui.SVG, fn func()) {
-			b := ui.ButtonBase(c).Label(label).Width(28).Height(28).Center().Radius(999).Cursor(ui.CursorPointer)
-			if b.Hovered() {
-				b.Background(t.SurfacePressed)
-			} else {
-				b.Background(t.SurfaceHover)
-			}
-			if b.Children(func() {
-				ui.Icon(c, icon).FontSize(13).TextColor(t.Text)
-			}).Clicked() {
-				fn()
-			}
+			b := ui.ButtonBase().Label(label).Style(style.Width(28), style.Height(28), style.Align(style.Center),
+				style.Justify(style.Center), style.Radius(999), style.Cursor(style.CursorPointer),
+				style.Background(style.Palette.SurfaceHover),
+				style.Hover(style.Background(style.Palette.SurfacePressed)))
+			b.Children(func() {
+				ui.Icon(icon).Style(style.FontSize(13), style.TextColor(style.Palette.Text))
+			}).OnClick(fn)
 		}
 		// 前两个圆形按钮只在代理页显示：一键测延迟、测全部节点下载速度。
-		if a.router.Path() == "/proxy" {
+		ui.Show(onProxy, func() {
 			roundBtn(tr("win.testAll"), iconRefresh, func() { a.testAllProxies() })
-			ui.Box(c).Width(10)
+			ui.Box().Style(style.Width(10))
 			roundBtn(tr("win.testAllDownload"), iconDownload, func() { a.testAllDownloadSpeeds() })
-			ui.Box(c).Width(10)
-		}
+			ui.Box().Style(style.Width(10))
+		})
 		// 太阳按钮：在深色/浅色主题间切换；右侧 GitHub 按钮打开项目主页。
 		roundBtn(tr("win.theme"), iconSun, func() { a.toggleTheme() })
-		ui.Box(c).Width(10)
+		ui.Box().Style(style.Width(10))
 		roundBtn(tr("win.github"), iconGitHub, func() { _ = openExternalURL(githubURL) })
-		ui.Box(c).Width(8)
+		ui.Box().Style(style.Width(8))
 
 		// 窗口按钮：平时透明，悬停时最小化/最大化变灰、关闭变红。
 		winBtn := func(label string, icon *ui.SVG, fn func(), danger bool) {
-			b := ui.ButtonBase(c).Label(label).Width(46).Height(40).Center().Cursor(ui.CursorPointer)
-			hovered := b.Hovered()
-			switch {
-			case danger && hovered:
-				b.Background(t.Danger)
-			case danger:
-				b.Background(ui.Color{})
-			case hovered:
-				b.Background(t.SurfaceHover)
-			default:
-				b.Background(ui.Color{})
+			bg := style.Transparent
+			hoverBg := style.Palette.SurfaceHover
+			fg := style.Palette.Text
+			if danger {
+				hoverBg = style.Palette.Danger
 			}
-			fg := t.Text
-			if danger && hovered {
-				// t.InverseText 在默认浅色主题里是零值（透明），不能当白色用。
-				// 红底上要用明确的白色叉。
-				fg = ui.RGB(255, 255, 255)
-			}
-			if b.Children(func() {
-				ui.Icon(c, icon).FontSize(15).TextColor(fg)
-			}).Clicked() {
-				fn()
-			}
+			b := ui.ButtonBase().Label(label).Style(style.Width(46), style.Height(40), style.Align(style.Center),
+				style.Justify(style.Center), style.Cursor(style.CursorPointer),
+				style.Background(bg), style.Hover(style.Background(hoverBg)))
+			b.Children(func() {
+				iconStyle := []style.Attr{style.FontSize(15), style.TextColor(fg)}
+				if danger {
+					// 红底上要用明确的白色叉；用 Hover 属性跟随按钮的悬停态。
+					iconStyle = append(iconStyle, style.Hover(style.TextColor(style.RGB(255, 255, 255))))
+				}
+				ui.Icon(icon).Style(iconStyle...)
+			}).OnClick(fn)
 		}
 		winBtn(tr("win.minimize"), iconMinimize, func() { a.minimize() }, false)
-		if a.windowMaximized() {
-			winBtn(tr("win.restore"), iconRestore, func() { a.restore() }, false)
-		} else {
-			winBtn(tr("win.maximize"), iconMaximize, func() { a.maximize() }, false)
-		}
+		ui.Dynamic(func() {
+			a.revs.bar.Get()
+			if a.windowMaximized() {
+				winBtn(tr("win.restore"), iconRestore, func() { a.restore() }, false)
+			} else {
+				winBtn(tr("win.maximize"), iconMaximize, func() { a.maximize() }, false)
+			}
+		})
 		winBtn(tr("win.close"), iconClose, func() { a.closeWindow() }, true)
 	})
 }
@@ -698,35 +725,35 @@ func (a *app) titleBar(c *ui.Context) {
 func softBorderTheme(t *ui.Theme) *ui.Theme {
 	copy := *t
 	if t.Dark {
-		copy.Border = ui.Hex("#3a3a40") // 原 #3f3f46，略向背景 #27272a 靠拢
+		copy.Border = style.Hex("#3a3a40") // 原 #3f3f46，略向背景 #27272a 靠拢
 	} else {
-		copy.Border = ui.Hex("#e8e8ec") // 原 #d9d9de，接近白卡片 #ffffff
+		copy.Border = style.Hex("#e8e8ec") // 原 #d9d9de，接近白卡片 #ffffff
 	}
 	return &copy
 }
 
+// 背景色用 Palette/LightDark，随窗口主题变化。
+// MyGo v1 的侧栏视图只构建一次，若在构建时捕获 ui.Theme，小太阳切换主题后
+// 卡片会停留在旧明暗；这些颜色由主题令牌在绘制时解析，不需要重建视图。
+var (
+	themePageBackground = style.LightDark(style.Palette.Surface, style.Palette.Background)
+	themeCardBackground = style.LightDark(style.Palette.Background, style.Palette.Surface)
+	themeNodeBackground = style.LightDark(style.Palette.Surface, style.Palette.Background)
+	themeSegmentPressed = style.LightDark(style.Palette.Background, style.Palette.SurfacePressed)
+)
+
 // pageBackground 是右侧内容区背景：浅色用 #f4f4f5（主题 Surface），
 // 深色保持深色主题的底色，避免卡片比页面还暗。
-func pageBackground(t *ui.Theme) ui.Color {
-	if t.Dark {
-		return t.Background
-	}
-	return t.Surface
-}
+func pageBackground() style.Color { return themePageBackground }
 
 // cardBackground 是卡片背景：浅色用纯白，深色沿用主题 Surface。
-func cardBackground(t *ui.Theme) ui.Color {
-	if t.Dark {
-		return t.Surface
-	}
-	return t.Background
-}
+func cardBackground() style.Color { return themeCardBackground }
 
 // simplePage 是设置页等尚未实现页面的占位内容。
-func simplePage(c *ui.Context, title, desc string) {
-	ui.Column(c).Fill().Padding(20, 24, 24, 24).Gap(10).Children(func() {
-		ui.Text(c, title).FontSize(28).Bold()
-		ui.Text(c, desc).TextColor(c.Theme().TextMuted)
+func simplePage(title, desc string) {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24, 24, 24), style.Gap(10)).Children(func() {
+		ui.Text(title).Style(style.FontSize(28), style.FontWeight(style.Bold))
+		ui.Text(desc).Style(style.TextColor(style.Palette.TextMuted))
 	})
 }
 
@@ -771,6 +798,7 @@ func main() {
 		systemProxy:     loadSystemProxy(),
 		theme:           theme,
 	}
+	a.initSignals()
 	a.client = newMeowClient(meowBaseURL, "")
 
 	// 旧版本的订阅档案存在程序目录里，先搬到用户目录，再加载清单。

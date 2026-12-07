@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -188,5 +190,40 @@ func TestSpeedOf(t *testing.T) {
 	}
 	if got := speedOf(2048, 2*time.Second); got != 1024 {
 		t.Errorf("速度 = %g, want 1024", got)
+	}
+}
+
+// 回归：MyGo v1 保留式视图下，更新状态文案与下载进度必须 bump 才能重绘。
+// 旧实现只改字段，界面上看不到“正在检查/发现新版本”，进度条也不动，
+// 但后台 applyUpdate 照常执行，于是出现“没提示没进度，却升级成功了”。
+func TestUpdateStateAndProgressRefresh(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter("/settings"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+
+	// 状态文案：setUpdateStatus 内部触发 bumpUI。
+	a.setUpdateStatus("settings.update.checking")
+	tt.Frame()
+	if !tt.HasText("正在检查更新...") {
+		t.Fatalf("checking status not shown, texts %q", tt.Texts())
+	}
+
+	// 下载进度：进度回调写入后 bumpUI，百分比与速度应出现。
+	a.updateProgress = 0.42
+	a.updateSpeed = "1.2 MB/s"
+	a.bumpUI()
+	tt.Frame()
+	if !tt.HasText("42%") {
+		t.Errorf("progress percent not shown, texts %q", tt.Texts())
+	}
+	if !tt.HasText("1.2 MB/s") {
+		t.Errorf("speed not shown, texts %q", tt.Texts())
 	}
 }

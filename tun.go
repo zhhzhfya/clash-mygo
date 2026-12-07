@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -89,99 +90,108 @@ func parseDNSHijack(s string) []string {
 // tunPage 是虚拟网卡（TUN）设置页，只展示 meow-rs 真正支持的属性。
 // 截图里的严格路由、排除自定义网段、gVisor/Mips 堆栈在 meow-rs 中不支持，
 // 因此不提供控件，只在页尾说明。
-func (a *app) tunPage(c *ui.Context) {
+func (a *app) tunPage() {
+	c := ui.Current()
 	t := c.Theme()
-	if !a.tunDirty {
-		a.syncTUNDraft()
-	}
 
-	ui.Scroll(c).Fill().Padding(12, 10, 20, 10).Gap(10).Children(func() {
-		card(c, tr("tun.section.basic"), func() {
-			kernelRow(c, tr("tun.enable"), func() {
-				if ui.Switch(c, &a.tunEnabled).Cursor(ui.CursorPointer).Changed() {
-					a.tunDirty = true
-					a.applyTUNEnable(a.tunEnabled)
-				}
-			})
-			kernelRow(c, tr("tun.stack"), func() {
-				stack := a.cfg.TUN.Stack
-				if stack == "" {
-					stack = "lwip"
-				}
-				ui.Text(c, stack+" ("+tr("tun.stack.windows")+")").FontSize(12).TextColor(t.TextMuted)
-			})
-		})
-
-		card(c, tr("tun.section.route"), func() {
-			kernelRow(c, tr("tun.device"), func() {
-				ui.TextInput(c, &a.tunDevice).Width(130).FontSize(12).
-					OnChange(func() { a.tunDirty = true })
-				a.kernelApplyButton(c, t, func() {
-					a.applyTUN(map[string]any{"device": strings.TrimSpace(a.tunDevice)}, "tun.applied")
+	ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(12, 10, 20, 10), style.Gap(10)).Children(func() {
+		// MyGo 1.0 视图只构建一次：后台 refresh 更新草稿后由 ui 信号重建页面。
+		ui.Dynamic(func() {
+			a.revs.ui.Get()
+			if !a.tunDirty {
+				a.syncTUNDraft()
+			}
+			card(tr("tun.section.basic"), func() {
+				kernelRow(tr("tun.enable"), func() {
+					a.toggle(&a.tunEnabled, tr("tun.enable")).Style(style.Cursor(style.CursorPointer)).
+						OnChange(func() {
+							a.tunDirty = true
+							a.applyTUNEnable(a.tunEnabled)
+						})
+				})
+				kernelRow(tr("tun.stack"), func() {
+					stack := a.cfg.TUN.Stack
+					if stack == "" {
+						stack = "lwip"
+					}
+					ui.Text(stack+" ("+tr("tun.stack.windows")+")").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				})
 			})
-			kernelRow(c, tr("tun.autoRoute"), func() {
-				if ui.Switch(c, &a.tunAutoRoute).Cursor(ui.CursorPointer).Changed() {
-					a.tunDirty = true
-					a.applyTUN(map[string]any{"auto-route": a.tunAutoRoute}, "tun.applied")
-				}
-			})
-			kernelRow(c, tr("tun.autoInterface"), func() {
-				if ui.Switch(c, &a.tunAutoInterface).Cursor(ui.CursorPointer).Changed() {
-					a.tunDirty = true
-					if a.tunAutoInterface {
-						// meow-rs 通过「不设置 outbound-interface」触发自动检测。
-						a.applyTUN(map[string]any{"outbound-interface": ""}, "tun.applied")
-					} else if strings.TrimSpace(a.tunInterface) == "" {
-						a.setStatus("tun.interfaceRequired")
-						a.tunDirty = false
-					} else {
-						a.applyTUN(map[string]any{"outbound-interface": strings.TrimSpace(a.tunInterface)}, "tun.applied")
-					}
-				}
-			})
-			if !a.tunAutoInterface {
-				kernelRow(c, tr("tun.interface"), func() {
-					ui.TextInput(c, &a.tunInterface).Width(130).FontSize(12).
+
+			card(tr("tun.section.route"), func() {
+				kernelRow(tr("tun.device"), func() {
+					a.input(&a.tunDevice).Style(style.Width(130), style.FontSize(12)).
 						OnChange(func() { a.tunDirty = true })
-					a.kernelApplyButton(c, t, func() {
-						v := strings.TrimSpace(a.tunInterface)
-						if v == "" {
-							a.setStatus("tun.interfaceRequired")
-							return
-						}
-						a.applyTUN(map[string]any{"outbound-interface": v}, "tun.applied")
+					a.kernelApplyButton(t, func() {
+						a.applyTUN(map[string]any{"device": strings.TrimSpace(a.tunDevice)}, "tun.applied")
 					})
 				})
-			}
-		})
+				kernelRow(tr("tun.autoRoute"), func() {
+					a.toggle(&a.tunAutoRoute, tr("tun.autoRoute")).Style(style.Cursor(style.CursorPointer)).
+						OnChange(func() {
+							a.tunDirty = true
+							a.applyTUN(map[string]any{"auto-route": a.tunAutoRoute}, "tun.applied")
+						})
+				})
+				kernelRow(tr("tun.autoInterface"), func() {
+					a.toggle(&a.tunAutoInterface, tr("tun.autoInterface")).Style(style.Cursor(style.CursorPointer)).
+						OnChange(func() {
+							a.tunDirty = true
+							if a.tunAutoInterface {
+								// meow-rs 通过「不设置 outbound-interface」触发自动检测。
+								a.applyTUN(map[string]any{"outbound-interface": ""}, "tun.applied")
+							} else if strings.TrimSpace(a.tunInterface) == "" {
+								a.setStatus("tun.interfaceRequired")
+								a.tunDirty = false
+							} else {
+								a.applyTUN(map[string]any{"outbound-interface": strings.TrimSpace(a.tunInterface)}, "tun.applied")
+							}
+						})
+				})
+				// 关闭自动检测时才显示手填网卡名；Show 跟随开关信号增删这一行。
+				ui.Show(a.B(&a.tunAutoInterface), func() {}, func() {
+					kernelRow(tr("tun.interface"), func() {
+						a.input(&a.tunInterface).Style(style.Width(130), style.FontSize(12)).
+							OnChange(func() { a.tunDirty = true })
+						a.kernelApplyButton(t, func() {
+							v := strings.TrimSpace(a.tunInterface)
+							if v == "" {
+								a.setStatus("tun.interfaceRequired")
+								return
+							}
+							a.applyTUN(map[string]any{"outbound-interface": v}, "tun.applied")
+						})
+					})
+				})
+			})
 
-		card(c, tr("tun.section.dns"), func() {
-			kernelRow(c, tr("tun.mtu"), func() {
-				if digitsOnly(a.tunMTU) != a.tunMTU {
-					a.tunMTU = digitsOnly(a.tunMTU)
-				}
-				ui.TextInput(c, &a.tunMTU).Width(60).FontSize(12).MaxLength(5).
-					OnChange(func() { a.tunDirty = true })
-				a.kernelApplyButton(c, t, func() {
-					n, err := strconv.Atoi(a.tunMTU)
-					if err != nil || n < 1280 || n > 9000 {
-						a.setStatus("tun.invalidMTU")
-						return
+			card(tr("tun.section.dns"), func() {
+				kernelRow(tr("tun.mtu"), func() {
+					if digitsOnly(a.tunMTU) != a.tunMTU {
+						a.tunMTU = digitsOnly(a.tunMTU)
 					}
-					a.applyTUN(map[string]any{"mtu": n}, "tun.applied")
+					a.input(&a.tunMTU).MaxLength(5).Style(style.Width(60), style.FontSize(12)).
+						OnChange(func() { a.tunDirty = true })
+					a.kernelApplyButton(t, func() {
+						n, err := strconv.Atoi(a.tunMTU)
+						if err != nil || n < 1280 || n > 9000 {
+							a.setStatus("tun.invalidMTU")
+							return
+						}
+						a.applyTUN(map[string]any{"mtu": n}, "tun.applied")
+					})
+				})
+				kernelRow(tr("tun.dnsHijack"), func() {
+					a.input(&a.tunDNSHijack).Style(style.Width(220), style.FontSize(12)).
+						OnChange(func() { a.tunDirty = true })
+					a.kernelApplyButton(t, func() {
+						a.applyTUN(map[string]any{"dns-hijack": parseDNSHijack(a.tunDNSHijack)}, "tun.applied")
+					})
 				})
 			})
-			kernelRow(c, tr("tun.dnsHijack"), func() {
-				ui.TextInput(c, &a.tunDNSHijack).Width(220).FontSize(12).
-					OnChange(func() { a.tunDirty = true })
-				a.kernelApplyButton(c, t, func() {
-					a.applyTUN(map[string]any{"dns-hijack": parseDNSHijack(a.tunDNSHijack)}, "tun.applied")
-				})
-			})
-		})
 
-		ui.Text(c, tr("tun.note")).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(tr("tun.note")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+		})
 	})
 }
 

@@ -98,7 +98,7 @@ func TestDownloadSpeedUI(t *testing.T) {
 		nodeSpeeds:    map[string]float64{"节点 A": 5 * 1024 * 1024},
 	}
 	tt := ui.NewTester(a.view, 1100, 760)
-	if _, ok := tt.Access("测下载速度"); !ok {
+	if _, ok := tt.AccessNamed("测下载速度"); !ok {
 		t.Errorf("download speed button missing, texts %q", tt.Texts())
 	}
 	if !tt.HasText("5.0 MB/s") {
@@ -373,6 +373,42 @@ func TestSpeedLabelClickableUI(t *testing.T) {
 	}
 }
 
+// 测速完成后写 nodeSpeeds 必须触发代理页重建，否则 v1 保留式视图不会显示速度数字。
+func TestSpeedResultTriggersViewRefresh(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:              ui.NewRouter("/proxy"),
+		sidebarWidth:        250,
+		language:            languageOptions[0],
+		cfg:                 meowConfig{Port: 7890},
+		speedWorkersRunning: true,
+		groups: []proxyGroup{
+			{Name: "顶层", Type: "select", Proxies: []string{"节点 A"}, Now: "节点 A"},
+		},
+		proxies:       map[string]proxyInfo{"节点 A": {Name: "节点 A", Delay: 100}},
+		measuredDelay: map[string]int{"节点 A": 100},
+		nodeSpeeds:    map[string]float64{},
+		failedSpeeds:  map[string]bool{},
+		queuedSpeeds:  map[string]bool{},
+		testingSpeeds: map[string]bool{},
+		speedQueued:   map[string]bool{},
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	if tt.HasText("5.0 MB/s") {
+		t.Fatalf("unexpected speed label before test, texts %q", tt.Texts())
+	}
+	// 模拟 worker 完成：写结果并通知视图刷新。
+	a.nodeSpeeds["节点 A"] = 5 * 1024 * 1024
+	a.bumpUI()
+	tt.Frame()
+	if !tt.HasText("5.0 MB/s") {
+		t.Errorf("speed result not shown after bumpUI, texts %q", tt.Texts())
+	}
+}
+
 // 标题栏（代理页）应有“测全部节点下载速度”按钮。
 func TestTitleBarDownloadAllButton(t *testing.T) {
 	old := currentLang
@@ -387,7 +423,7 @@ func TestTitleBarDownloadAllButton(t *testing.T) {
 		proxies:      map[string]proxyInfo{"节点 A": {Name: "节点 A", Delay: 100}},
 	}
 	tt := ui.NewTester(a.view, 1100, 760)
-	if _, ok := tt.Access("测全部节点下载速度"); !ok {
+	if _, ok := tt.AccessNamed("测全部节点下载速度"); !ok {
 		t.Errorf("title bar download-all button missing, texts %q", tt.Texts())
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,56 +25,67 @@ func intPtr(s string) *int {
 	return &v
 }
 
-func (a *app) groupPage(c *ui.Context) {
+func (a *app) groupPage() {
+	c := ui.Current()
 	t := c.Theme()
 	if len(a.proxyNames) == 0 && len(a.proxies) > 0 {
 		a.proxyNames = a.sortedProxyNames()
 		a.proxyChecked = make([]bool, len(a.proxyNames))
 	}
-	ui.Scroll(c).Fill().Padding(12, 10, 20, 10).Gap(10).Children(func() {
-		card(c, tr("group.create.title"), func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c, &a.groupName).Placeholder(tr("group.name")).Width(150).FontSize(12)
-				ui.Select(c, &a.groupType, []string{"select", "url-test", "fallback"}).FontSize(12)
-				ui.TextInput(c, &a.groupURL).Placeholder(tr("group.testURL")).Width(170).FontSize(12)
-				ui.TextInput(c, &a.groupInterval).Placeholder(tr("group.interval")).Width(90).FontSize(12)
-				ui.TextInput(c, &a.groupTolerance).Placeholder(tr("group.tolerance")).Width(90).FontSize(12)
-				if ui.PrimaryButton(c, tr("group.create")).FontSize(12).Clicked() {
-					a.createGroup()
+	ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(12, 10, 20, 10), style.Gap(10)).Children(func() {
+		ui.Dynamic(func() {
+			a.revs.ui.Get()
+			a.groupsPageContent(t)
+		})
+	})
+}
+
+func (a *app) groupsPageContent(t *ui.Theme) {
+	card(tr("group.create.title"), func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			a.input(&a.groupName).Placeholder(tr("group.name")).Style(style.Width(150), style.FontSize(12))
+			a.choice(&a.groupType, []string{"select", "url-test", "fallback"}).Style(style.FontSize(12))
+			a.input(&a.groupURL).Placeholder(tr("group.testURL")).Style(style.Width(170), style.FontSize(12))
+			a.input(&a.groupInterval).Placeholder(tr("group.interval")).Style(style.Width(90), style.FontSize(12))
+			a.input(&a.groupTolerance).Placeholder(tr("group.tolerance")).Style(style.Width(90), style.FontSize(12))
+			ui.PrimaryButton(tr("group.create")).Style(style.FontSize(12)).OnClick(func() {
+				a.createGroup()
+				a.bumpUI()
+			})
+		})
+		ui.Text(tr("group.members")).Style(style.TextColor(style.Palette.TextMuted), style.FontSize(12))
+		// 成员区加边框和圆角，和卡片内容区分开；高度放大到 180，能显示更多行。
+		ui.ScrollView().Style(style.Height(180), style.Padding(8, 8, 8, 8), style.Radius(8), style.Background(cardBackground()),
+			style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
+			ui.Row().Style(style.Wrap(true), style.Gap(6)).Children(func() {
+				for i := range a.proxyNames {
+					if i >= len(a.proxyChecked) {
+						break
+					}
+					a.checkbox(&a.proxyChecked[i], a.proxyNames[i]).Style(style.FontSize(12), style.Width(150))
 				}
 			})
-			ui.Text(c, tr("group.members")).TextColor(t.TextMuted).FontSize(12)
-			// 成员区加边框和圆角，和卡片内容区分开；高度放大到 180，能显示更多行。
-			ui.Scroll(c).Height(180).Padding(8, 8, 8, 8).Radius(8).
-				Background(cardBackground(t)).Border(1, t.Border).Children(func() {
-					// 每项固定宽度 + 自动换行：一行排多个节点，列表高度缩到原来的几分之一，
-					// 滚动条变大、滑动更稳。不用动态列数，避免窗口拖动时列数在临界点横跳。
-					ui.Row(c).Wrap().Gap(6).Children(func() {
-						for i, name := range a.proxyNames {
-							ui.Checkbox(c, &a.proxyChecked[i], name).FontSize(12).Width(150)
-						}
+		})
+	})
+
+	card(tr("group.list.title"), func() {
+		if len(a.groups) == 0 {
+			ui.Text(tr("group.empty")).Style(style.TextColor(style.Palette.TextMuted), style.FontSize(12))
+			return
+		}
+		ui.Column().Style(style.Gap(8)).Children(func() {
+			for _, g := range a.groups {
+				group := g
+				ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+					ui.Text(group.Name).Style(style.Grow(1), style.FontSize(12))
+					ui.Badge(group.Type).Style(style.FontSize(11))
+					ui.Text(trf("group.memberCount", len(group.Proxies))).Style(style.TextColor(style.Palette.TextMuted), style.FontSize(12))
+					ui.Button(tr("sub.delete")).Style(style.FontSize(12)).OnClick(func() {
+						a.deleteGroup(group.Name)
+						a.bumpUI()
 					})
 				})
-		})
-
-		card(c, tr("group.list.title"), func() {
-			if len(a.groups) == 0 {
-				ui.Text(c, tr("group.empty")).TextColor(t.TextMuted).FontSize(12)
-				return
 			}
-			ui.Column(c).Gap(8).Children(func() {
-				for _, g := range a.groups {
-					group := g
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, group.Name).Grow(1).FontSize(12)
-						ui.Badge(c, group.Type).FontSize(11)
-						ui.Text(c, trf("group.memberCount", len(group.Proxies))).TextColor(t.TextMuted).FontSize(12)
-						if ui.Button(c, tr("sub.delete")).FontSize(12).Clicked() {
-							a.deleteGroup(group.Name)
-						}
-					})
-				}
-			})
 		})
 	})
 }

@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"image"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
 
 func TestCurrentProxyGroup(t *testing.T) {
 	groups := []proxyGroup{
@@ -177,5 +182,134 @@ func TestMergeMeasuredDelayClearsFailedOnFreshDelay(t *testing.T) {
 	a.mergeMeasuredDelay(proxies)
 	if a.failedProxies["sg"] {
 		t.Error("failed flag should be cleared when meow reports a delay")
+	}
+}
+
+// 回归：批量延迟测速完成后，状态栏显示“测速完成”，节点卡片也必须从
+// “测试/测试中”变成具体延迟数字。v1 保留式视图需要显式 bumpUI。
+func TestDelayResultTriggersProxyViewRefresh(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+		groups: []proxyGroup{{
+			Name: "测试组", Type: "select", Proxies: []string{"节点 A"}, Now: "节点 A",
+		}},
+		proxies:        map[string]proxyInfo{"节点 A": {Name: "节点 A", Delay: 0}},
+		measuredDelay:  map[string]int{},
+		failedProxies:  map[string]bool{},
+		testingProxies: map[string]bool{"节点 A": true},
+		batchRun:       1,
+		batchTotal:     1,
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	if !tt.HasExactText("测试中") {
+		t.Fatalf("testing tag missing before result, texts %q", tt.Texts())
+	}
+
+	a.applyDelayResult("节点 A", 123, nil, 1)
+	tt.Frame()
+
+	if !tt.HasExactText("123") {
+		t.Errorf("delay result not shown after test, texts %q", tt.Texts())
+	}
+	if tt.HasExactText("测试中") {
+		t.Errorf("testing tag still shown after result, texts %q", tt.Texts())
+	}
+}
+
+// 回归：代理组搜索框每输入一个字符都不能丢焦点。
+// 旧实现在 OnChange 里 bumpUI，连输入框一起重建，光标跑到别处。
+func TestGroupSearchKeepsFocusWhileTyping(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+		groups: []proxyGroup{{
+			Name: "测试组", Type: "select", Proxies: []string{"FR 节点", "HK 节点"}, Now: "FR 节点",
+		}},
+		proxies: map[string]proxyInfo{
+			"FR 节点": {Name: "FR 节点", Delay: 100},
+			"HK 节点": {Name: "HK 节点", Delay: 120},
+		},
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	if err := tt.Click("搜索节点"); err != nil {
+		t.Fatalf("open group search: %v, texts %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.Click(tr("proxy.group.searchHint")); err != nil {
+		t.Fatalf("focus group search input: %v, texts %q", err, tt.Texts())
+	}
+	tt.Type("F")
+	if !tt.Focused(tr("proxy.group.searchHint")) {
+		t.Fatalf("search input lost focus after first character, texts %q", tt.Texts())
+	}
+	if got := a.groupSearch["测试组"]; got != "F" {
+		t.Fatalf("search text = %q, want F", got)
+	}
+	tt.Type("R")
+	if !tt.Focused(tr("proxy.group.searchHint")) {
+		t.Fatalf("search input lost focus after second character, texts %q", tt.Texts())
+	}
+	if got := a.groupSearch["测试组"]; got != "FR" {
+		t.Errorf("search text = %q, want FR", got)
+	}
+}
+
+// 回归：未选中节点卡的延迟小按钮 hover 必须有可见背景反馈。
+// 旧实现用 Palette.SurfaceHover(#e9e9ec) 叠在卡片底色 Surface(#f4f4f5) 上，
+// 只差十几级灰，鼠标放上去几乎看不出按钮边界。
+func TestDelayButtonHoverVisibleOnUnselectedCard(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+		groups: []proxyGroup{{
+			Name: "测试组", Type: "select", Proxies: []string{"节点 A", "节点 B"}, Now: "节点 B",
+		}},
+		proxies: map[string]proxyInfo{
+			"节点 A": {Name: "节点 A", Delay: 321}, // 未选中卡
+			"节点 B": {Name: "节点 B", Delay: 100},
+		},
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	r, ok := tt.Find("321")
+	if !ok {
+		t.Fatalf("delay button 321 not found, texts %q", tt.Texts())
+	}
+	// 取按钮左内边距处的像素，避开中间的数字文字。
+	sample := func() [3]uint32 {
+		img := tt.Image()
+		p := image.Pt(int(r.X)+2, int(r.Y+r.H/2))
+		rr, gg, bb, _ := img.At(p.X, p.Y).RGBA()
+		return [3]uint32{rr >> 8, gg >> 8, bb >> 8}
+	}
+	before := sample()
+	if err := tt.Hover("321"); err != nil {
+		t.Fatalf("hover delay button: %v", err)
+	}
+	after := sample()
+	diff := func(x, y uint32) uint32 {
+		if x > y {
+			return x - y
+		}
+		return y - x
+	}
+	if diff(before[0], after[0]) < 8 && diff(before[1], after[1]) < 8 && diff(before[2], after[2]) < 8 {
+		t.Errorf("hover background barely changed (%d,%d,%d -> %d,%d,%d), not visible to user",
+			before[0], before[1], before[2], after[0], after[1], after[2])
 	}
 }

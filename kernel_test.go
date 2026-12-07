@@ -107,7 +107,7 @@ func TestKernelPortArrowKeys(t *testing.T) {
 	if !ok {
 		t.Fatalf("mixed port input not found, texts %q", tt.Texts())
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	tt.Key(0, ui.KeyUp)
 	tt.Frame()
 	if a.kernelMixedPort != "7891" {

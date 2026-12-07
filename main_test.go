@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,23 +18,63 @@ func TestSoftBorderTheme(t *testing.T) {
 	if got == base {
 		t.Fatal("softBorderTheme must return a copy")
 	}
-	if want := ui.Hex("#e8e8ec"); got.Border != want {
+	if want := style.Hex("#e8e8ec"); got.Border != want {
 		t.Errorf("light border = %v, want %v", got.Border, want)
 	}
 	if got.Background != base.Background || got.Text != base.Text || got.Dark != base.Dark {
 		t.Error("softBorderTheme changed fields other than Border")
 	}
-	if base.Border != ui.Hex("#d9d9de") {
+	if base.Border != style.Hex("#d9d9de") {
 		t.Error("base theme mutated")
 	}
 
 	darkBase := ui.DarkTheme()
 	dark := softBorderTheme(darkBase)
-	if want := ui.Hex("#3a3a40"); dark.Border != want {
+	if want := style.Hex("#3a3a40"); dark.Border != want {
 		t.Errorf("dark border = %v, want %v", dark.Border, want)
 	}
 	if !dark.Dark {
 		t.Error("dark theme lost Dark flag")
+	}
+}
+
+// 侧栏卡片在视图构建时只建一次，不能把 ui.Theme 捕获进背景色，
+// 否则从浅色切到深色后卡片仍是白色，文字却变成浅色。
+func TestSidebarCardsFollowThemeSwitch(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter(defaultRoute),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+
+	brightnessAt := func(name string) int {
+		info, ok := tt.AccessNamed(name)
+		if !ok {
+			t.Fatalf("card %q not found", name)
+		}
+		// 取卡片顶部中间，避开文字与圆角。
+		x := int(info.Bounds.X + info.Bounds.W/2)
+		y := int(info.Bounds.Y + 4)
+		r, g, b, _ := tt.Image().At(x, y).RGBA()
+		return int((r+g+b)/3) >> 8
+	}
+
+	for _, name := range []string{"/settings", "/subscription", "/proxy"} {
+		if got := brightnessAt(name); got < 200 {
+			t.Errorf("card %q before switch = %d, want light", name, got)
+		}
+	}
+
+	tt.SetDark(true)
+	for _, name := range []string{"/settings", "/subscription", "/proxy"} {
+		if got := brightnessAt(name); got > 100 {
+			t.Errorf("card %q after switch = %d, want dark", name, got)
+		}
 	}
 }
 
@@ -116,10 +157,10 @@ func TestPages(t *testing.T) {
 		}
 	}
 	// 侧栏模式按钮必须横向排列（三个 segment 同一行、x 递增），不能竖排。
-	if rule, ok := tt.Access("规则"); ok {
+	if rule, ok := tt.AccessNamed("规则"); ok {
 		both := []ui.AccessInfo{rule}
 		for _, label := range []string{"全局", "直连"} {
-			if seg, ok := tt.Access(label); ok {
+			if seg, ok := tt.AccessNamed(label); ok {
 				both = append(both, seg)
 			}
 		}
@@ -133,16 +174,16 @@ func TestPages(t *testing.T) {
 		}
 		// 每个 segment 都应显示小手光标（seg 是 clickable radio，不设 cursor 就会被父级截断）。
 		for _, seg := range both {
-			tt.Move(seg.Bounds.X+seg.Bounds.W/2, seg.Bounds.Y+seg.Bounds.H/2)
-			if cur := tt.Cursor(); cur != ui.CursorPointer {
+			tt.MoveTo(ui.Point{X: seg.Bounds.X + seg.Bounds.W/2, Y: seg.Bounds.Y + seg.Bounds.H/2})
+			if cur := tt.Cursor(); cur != style.CursorPointer {
 				t.Errorf("cursor over %q = %v, want pointer", seg.Name, cur)
 			}
 		}
 	}
 
 	// 系统代理与虚拟网卡两张开关卡应在同一行并排，且各自能放下标签与 Switch。
-	proxyCard, proxyOK := tt.Access("/overview")
-	tunCard, tunOK := tt.Access("/tun")
+	proxyCard, proxyOK := tt.AccessNamed("/overview")
+	tunCard, tunOK := tt.AccessNamed("/tun")
 	if !proxyOK || !tunOK {
 		t.Errorf("switch cards not accessible: system=%v tun=%v, texts %q", proxyOK, tunOK, tt.Texts())
 	} else {
@@ -159,7 +200,7 @@ func TestPages(t *testing.T) {
 
 	// 自绘标题栏：三个窗口控制按钮可访问。
 	for _, label := range []string{"最小化", "最大化", "关闭"} {
-		if _, ok := tt.Access(label); !ok {
+		if _, ok := tt.AccessNamed(label); !ok {
 			t.Errorf("title bar button %q not accessible", label)
 		}
 	}
@@ -179,6 +220,9 @@ func TestPages(t *testing.T) {
 	a.proxies = map[string]proxyInfo{
 		"节点 A": {Name: "节点 A", Type: "URLTest", UDP: true, Delay: 84},
 	}
+	// MyGo 1.0 是保留式 UI：测试里直接改字段后要触发信号重建，不能再靠每帧重建。
+	a.bumpAll()
+	tt.Frame()
 	if err := tt.Click("代理"); err != nil {
 		t.Fatal(err)
 	}
@@ -188,8 +232,8 @@ func TestPages(t *testing.T) {
 		}
 	}
 	// 侧栏代理组卡片的当前节点应贴右边缘，和「代理组」标题同一行。
-	card, cardOK := tt.Access("/proxy")
-	now, nowOK := tt.Access("sidebarProxyGroupNow")
+	card, cardOK := tt.AccessNamed("/proxy")
+	now, nowOK := tt.AccessNamed("sidebarProxyGroupNow")
 	if !cardOK || !nowOK {
 		t.Errorf("sidebar proxy group now not accessible: card=%v now=%v, texts %q", cardOK, nowOK, tt.Texts())
 	} else {
@@ -206,10 +250,12 @@ func TestPages(t *testing.T) {
 			}
 		}
 	}
-	// 侧栏「虚拟网卡」卡片应进入 TUN 页，并列出 meow-rs 支持的字段。
-	if err := tt.Click("/tun"); err != nil {
-		t.Fatal(err)
+	// 侧栏「虚拟网卡」卡片应进入 TUN 页。卡片中心是 Switch，点在文字一侧避免被开关吃掉。
+	tunRect, ok := tt.Find("/tun")
+	if !ok {
+		t.Fatal("tun card not found")
 	}
+	tt.ClickAt(ui.Point{X: tunRect.X + 12, Y: tunRect.Y + 10})
 	if got := a.router.Path(); got != "/tun" {
 		t.Errorf("router path %q after clicking 虚拟网卡", got)
 	}
@@ -233,9 +279,14 @@ func TestPages(t *testing.T) {
 			ProxyCount: 3, RuleCount: 9, LastUpdated: time.Now().Unix(),
 		}},
 	}
-	if err := tt.Click("/overview"); err != nil {
-		t.Fatal(err)
+	a.bumpAll()
+	tt.Frame()
+	// 系统代理卡中心是 Switch，点在文字一侧。
+	overviewRect, ok := tt.Find("/overview")
+	if !ok {
+		t.Fatal("overview card not found")
 	}
+	tt.ClickAt(ui.Point{X: overviewRect.X + 12, Y: overviewRect.Y + 10})
 	if err := tt.Click("/subscription"); err != nil {
 		t.Fatal(err)
 	}
@@ -252,6 +303,8 @@ func TestPages(t *testing.T) {
 	// 注入一条规则，让表格（含表头）真正构建，验证 HeaderCell 自绘表头。
 	a.rules = []meowRule{{Index: 0, Type: "DOMAIN", Payload: "example.com", Proxy: "DIRECT"}}
 	a.rulesVersion++
+	a.bumpAll()
+	tt.Frame()
 	if err := tt.Click("/rule"); err != nil {
 		t.Fatal(err)
 	}
@@ -291,6 +344,8 @@ func TestPages(t *testing.T) {
 		Rule:        "DomainKeyword",
 		RulePayload: "youtube",
 	}}
+	a.bumpAll()
+	tt.Frame()
 	if err := tt.Click("/connections"); err != nil {
 		t.Fatal(err)
 	}
@@ -310,6 +365,8 @@ func TestPages(t *testing.T) {
 	}
 	a.kernelDirty = false
 	a.kernelMixedPort = ""
+	a.bumpAll()
+	tt.Frame()
 	if err := tt.Click("/kernel"); err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +453,7 @@ func TestTimeoutFilterToggle(t *testing.T) {
 	if a.hideTimeout {
 		t.Error("timeout nodes should be shown by default")
 	}
-	if _, ok := tt.Access("显示超时节点"); !ok {
+	if _, ok := tt.AccessNamed("显示超时节点"); !ok {
 		t.Errorf("timeout switch missing, texts %q", tt.Texts())
 	}
 	// 关掉开关后隐藏超时节点。
@@ -405,6 +462,15 @@ func TestTimeoutFilterToggle(t *testing.T) {
 	}
 	if !a.hideTimeout {
 		t.Error("turning off switch should hide timed-out nodes")
+	}
+	// 同一个 Tester 里也必须立刻生效：旧实现用局部 show 快照，
+	// bumpUI 会把它同步回信号，开关弹回开、卡片仍显示超时节点。
+	if got := a.showTimeoutSignal().Peek(); got {
+		t.Error("switch signal reverted to on after bumpUI")
+	}
+	tt.Frame()
+	if tt.HasText("坏节点A") {
+		t.Errorf("timed-out node still shown in same view after toggle off, texts %q", tt.Texts())
 	}
 	tt2 := ui.NewTester(a.view, 1100, 760)
 	if tt2.HasText("坏节点A") {
@@ -419,6 +485,13 @@ func TestTimeoutFilterToggle(t *testing.T) {
 	}
 	if a.hideTimeout {
 		t.Error("turning on switch should show timed-out nodes again")
+	}
+	if got := a.showTimeoutSignal().Peek(); !got {
+		t.Error("switch signal reverted to off after bumpUI")
+	}
+	tt2.Frame()
+	if !tt2.HasText("坏节点A") {
+		t.Errorf("timed-out node not shown in same view after toggle on, texts %q", tt2.Texts())
 	}
 	tt3 := ui.NewTester(a.view, 1100, 760)
 	if !tt3.HasText("坏节点A") {
@@ -447,7 +520,7 @@ func TestGitHubButton(t *testing.T) {
 	}
 	tt := ui.NewTester(a.view, 1100, 760)
 	const label = "打开 GitHub 项目主页"
-	if _, ok := tt.Access(label); !ok {
+	if _, ok := tt.AccessNamed(label); !ok {
 		t.Fatalf("GitHub button missing, texts %q", tt.Texts())
 	}
 	if err := tt.Click(label); err != nil {
@@ -478,5 +551,36 @@ func TestDefaultRoute(t *testing.T) {
 	tt := ui.NewTester(a.view, 1100, 760)
 	if !tt.HasText("暂无代理组，请先在“订阅”中添加订阅或在“分组”中创建。") {
 		t.Errorf("proxy page not shown by default, texts %q", tt.Texts())
+	}
+}
+
+// 回归：标题栏排序分段控件点“延迟”必须写回 a.proxySort。
+// v1 的 SegmentedBase 只改自己的 Signal，漏了写回字段时 bumpUI 会把它同步回旧值。
+func TestProxySortSegmentedClick(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+		groups: []proxyGroup{{
+			Name: "测试组", Type: "select", Proxies: []string{"节点 A"}, Now: "节点 A",
+		}},
+		proxies: map[string]proxyInfo{"节点 A": {Name: "节点 A", Delay: 100}},
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	if a.proxySort != 0 {
+		t.Fatalf("initial sort = %d, want 0", a.proxySort)
+	}
+	if err := tt.Click("延迟"); err != nil {
+		t.Fatalf("click 延迟: %v, texts %q", err, tt.Texts())
+	}
+	if a.proxySort != 1 {
+		t.Errorf("proxySort after click = %d, want 1", a.proxySort)
+	}
+	if got := a.I(&a.proxySort).Peek(); got != 1 {
+		t.Errorf("sort signal = %d, want 1", got)
 	}
 }

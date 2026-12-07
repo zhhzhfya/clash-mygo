@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,31 +32,28 @@ func currentProxyGroup(groups []proxyGroup) (proxyGroup, bool) {
 	return proxyGroup{}, false
 }
 
-func (a *app) proxyPage(c *ui.Context) {
-	t := c.Theme()
-	ui.Scroll(c).Fill().Padding(12, 10, 20, 10).Gap(10).Children(func() {
-		if len(a.groups) == 0 {
-			ui.Text(c, tr("proxy.empty")).TextColor(t.TextMuted)
-			return
-		}
-		for _, g := range a.groups {
-			a.proxyGroupCard(c, g)
-		}
+func (a *app) proxyPage() {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12, 10, 20, 10), s.Gap(10)).Children(func() {
+		ui.Dynamic(func() {
+			a.revs.ui.Get()
+			if len(a.groups) == 0 {
+				ui.Text(tr("proxy.empty")).Style(s.TextColor(s.Palette.TextMuted))
+				return
+			}
+			for _, g := range a.groups {
+				a.proxyGroupCard(g)
+			}
+		})
 	})
 }
 
-// nodeCardBackground 是节点卡片的常规底色：浅色用浅灰 t.Surface（分组容器是白底，
-// 必须有色差才能区分）；深色用更深的 t.Background（分组容器是 t.Surface）。
-func nodeCardBackground(t *ui.Theme) ui.Color {
-	if t.Dark {
-		return t.Background
-	}
-	return t.Surface
-}
+// nodeCardBackground 是节点卡片的常规底色：浅色用浅灰 Palette.Surface（分组容器是白底，
+// 必须有色差才能区分）；深色用更深的 Palette.Background（分组容器是 Palette.Surface）。
+// 用主题令牌而不是捕获的 ui.Theme，切换深浅色时无需重建节点即可变色。
+func nodeCardBackground() s.Color { return themeNodeBackground }
 
 // proxyNode 画一个节点卡片：第一行节点名，第二行类型 + udp + 延迟/测试。
-func (a *app) proxyNode(c *ui.Context, group proxyGroup, name string) {
-	t := c.Theme()
+func (a *app) proxyNode(group proxyGroup, name string) {
 	info := a.proxies[name] // 不在 map 里的节点用零值，仍显示名字
 	selectable := group.Type == "select"
 	selected := selectable && name == group.Now
@@ -63,51 +61,48 @@ func (a *app) proxyNode(c *ui.Context, group proxyGroup, name string) {
 	// 节点卡片放在白色分组容器内，去边框后不能再白底（会和容器融为一体），
 	// 改用浅灰底 t.Surface 区分；深色下容器是 t.Surface，节点用更深的 t.Background。
 	// hover 时整卡加深作为高亮，选中的浅蓝卡 hover 则加深蓝。
-	bg := nodeCardBackground(t)
-	fg := t.Text
-	muted := t.TextMuted
-	chipBg := t.SurfaceHover
+	bg := nodeCardBackground()
+	fg := s.Palette.Text
+	muted := s.Palette.TextMuted
+	chipBg := s.Palette.SurfaceHover
+	// 延迟/速度小按钮的 hover 反馈要比卡片底色明显：未选中卡底色是
+	// Palette.Surface(#f4f4f5)，若沿用 SurfaceHover(#e9e9ec) 只差十几级灰，
+	// 鼠标放上去几乎看不出按钮边界（选中卡用更深的蓝以叠在浅蓝底上）。
+	chipHoverBg := s.Palette.Accent.Alpha(0.16)
 	if selected {
-		bg = t.Accent.Alpha(0.10)
-		fg = t.Accent
-		muted = t.Accent
-		chipBg = t.Accent.Alpha(0.18)
+		bg = s.Palette.Accent.Alpha(0.10)
+		fg = s.Palette.Accent
+		muted = s.Palette.Accent
+		chipBg = s.Palette.Accent.Alpha(0.18)
+		chipHoverBg = s.Palette.Accent.Alpha(0.26)
 	}
 
-	cardBtn := ui.ButtonBase(c).Label(name).Width(180).Padding(6, 10).Radius(10).Cursor(ui.CursorPointer)
-	if cardBtn.Hovered() {
-		if selected {
-			bg = t.Accent.Alpha(0.18)
-			chipBg = t.Accent.Alpha(0.28)
-		} else {
-			bg = t.SurfaceHover
-			chipBg = t.SurfacePressed // 卡片变灰后，udp 标签和延迟按钮的底要比卡片更深才看得见
-		}
+	cardHoverBg := s.Palette.SurfaceHover
+	if selected {
+		cardHoverBg = s.Palette.Accent.Alpha(0.18)
 	}
-	cardBtn.Background(bg)
+	cardBtn := ui.ButtonBase().Label(name).Style(s.Width(180), s.Padding(6, 10), s.Radius(10), s.Cursor(s.CursorPointer),
+		s.Background(bg), s.Hover(s.Background(cardHoverBg)))
 	cardBtn.Children(func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			// 第一行：节点名 + 右上角下载速度。速度标签本身是按钮，点击可重新测该节点。
-			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).SingleLine().TextColor(fg).Grow(1)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
+				ui.Text(name).Style(s.SingleLine(true), s.TextColor(fg), s.Grow(1))
 				// 和右下角延迟按钮同一套交互：hover 浅灰底、小手光标；排队/测速中
 				// 只允许消费点击（不冒泡到卡片选中节点），不重复入队。
-				speedBtn := func(text string, color ui.Color, clickable bool) {
-					b := ui.ButtonBase(c).Label(trf("proxy.speedRetest", name)).
-						Padding(2, 6).Radius(4)
+				speedBtn := func(text string, color s.Color, clickable bool) {
+					attrs := []s.Attr{s.Padding(2, 6), s.Radius(4), s.Background(s.Color{})}
 					if clickable {
-						b.Cursor(ui.CursorPointer)
+						attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(chipHoverBg)))
 					}
-					if clickable && b.Hovered() {
-						b.Background(chipBg)
-					} else {
-						b.Background(ui.Color{})
-					}
-					if b.Children(func() {
-						ui.Text(c, text).FontSize(13).TextColor(color).SingleLine()
-					}).Clicked() && clickable {
-						a.retestNodeDownloadSpeed(name)
-					}
+					b := ui.ButtonBase().Label(trf("proxy.speedRetest", name)).Style(attrs...)
+					b.Children(func() {
+						ui.Text(text).Style(s.FontSize(13), s.TextColor(color), s.SingleLine(true))
+					}).OnClick(func() {
+						if clickable {
+							a.retestNodeDownloadSpeed(name)
+						}
+					})
 				}
 				switch {
 				case a.testingSpeeds[name]:
@@ -115,70 +110,67 @@ func (a *app) proxyNode(c *ui.Context, group proxyGroup, name string) {
 				case a.queuedSpeeds[name]:
 					speedBtn(tr("proxy.speedQueuedTag"), muted, false)
 				case a.failedSpeeds[name]:
-					speedBtn(tr("proxy.speedFailTag"), t.Danger, true)
+					speedBtn(tr("proxy.speedFailTag"), s.Palette.Danger, true)
 				default:
 					if bps, ok := a.nodeSpeeds[name]; ok {
-						color := t.Warning
+						color := s.Palette.Warning
 						if bps >= 1024*1024 {
-							color = t.Success
+							color = s.Palette.Success
 						}
 						speedBtn(formatSpeed(bps), color, true)
 					}
 				}
 			})
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				// 节点信息随 proxyGroupCard 的 ui.Dynamic 一起重建。
 				if info.Type != "" {
-					ui.Text(c, info.Type).FontSize(11).TextColor(muted)
+					ui.Text(info.Type).Style(s.FontSize(11), s.TextColor(muted))
 				}
 				if info.UDP {
 					// 用和"测试"按钮相同的居中盒子：Row().Center() + 对称 padding。
 					// 之前直接给 Text 加背景且垂直 padding=0，字形按基线排布在行盒里偏上，
 					// 背景框贴着行盒画，看起来文字没在框里垂直居中。
-					ui.Row(c).Center().Background(chipBg).Radius(4).Padding(2, 6).Children(func() {
-						ui.Text(c, "udp").FontSize(11).TextColor(muted)
+					ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Background(chipBg), s.Radius(4), s.Padding(2, 6)).Children(func() {
+						ui.Text("udp").Style(s.FontSize(11), s.TextColor(muted))
 					})
 				}
-				ui.Box(c).Grow(1).Height(1)
+				ui.Box().Style(s.Grow(1), s.Height(1))
 				// 右下角小按钮：小手光标、hover 显示浅灰背景框、点击（重新）测速。
 				// 没测过显示“测试”，测过显示延迟数字（绿色快 / 橙色慢），两者行为一致。
-				delayBtn := func(text string, color ui.Color) {
-					b := ui.ButtonBase(c).Label(text).Cursor(ui.CursorPointer).Padding(2, 6).Radius(4)
-					if b.Hovered() {
-						b.Background(chipBg)
-					} else {
-						b.Background(ui.Color{})
-					}
-					if b.Children(func() {
-						ui.Text(c, text).FontSize(13).TextColor(color)
-					}).Clicked() {
+				delayBtn := func(text string, color s.Color) {
+					b := ui.ButtonBase().Label(text).Style(s.Cursor(s.CursorPointer), s.Padding(2, 6), s.Radius(4),
+						s.Background(s.Color{}), s.Hover(s.Background(chipHoverBg)))
+					b.Children(func() {
+						ui.Text(text).Style(s.FontSize(13), s.TextColor(color))
+					}).OnClick(func() {
 						a.testProxy(name)
-					}
+					})
 				}
 				switch {
 				case a.testingProxies[name]:
 					// 用和 delayBtn 相同的 padding 占位，避免测速中卡片变矮（纯 Text 少了上下各 2px）。
 					// 放在最前：重测时即使还有旧 delay 也先显示"测试中"。
-					ui.ButtonBase(c).Label(tr("proxy.testing")).Padding(2, 6).Children(func() {
-						ui.Text(c, tr("proxy.testing")).FontSize(13).TextColor(muted)
+					ui.ButtonBase().Label(tr("proxy.testing")).Style(s.Padding(2, 6)).Children(func() {
+						ui.Text(tr("proxy.testing")).Style(s.FontSize(13), s.TextColor(muted))
 					})
 				case info.Delay > 0:
 					// 浅蓝底上保留绿(快)/橙(慢)语义色，比染成蓝/白更易读。
-					delayColor := t.Success
+					delayColor := s.Palette.Success
 					if info.Delay >= 500 {
-						delayColor = t.Warning
+						delayColor = s.Palette.Warning
 					}
 					delayBtn(fmt.Sprint(info.Delay), delayColor)
 				case a.failedProxies[name]:
 					// 测速失败（超时/不可达）显式标红，和"从未测过"区分开。
-					delayBtn(tr("proxy.timeout"), t.Danger)
+					delayBtn(tr("proxy.timeout"), s.Palette.Danger)
 				default:
-					delayBtn(tr("proxy.test"), t.Accent)
+					delayBtn(tr("proxy.test"), s.Palette.Accent)
 				}
 			})
 		})
 	})
-	if selectable && cardBtn.Clicked() {
-		a.selectProxy(group.Name, name)
+	if selectable {
+		cardBtn.OnClick(func() { a.selectProxy(group.Name, name) })
 	}
 }
 
@@ -308,43 +300,28 @@ func runBatchDelayTest(client *meowClient, names []string, concurrency int, onDo
 }
 
 // smallIconButton 是分组卡片右上角的小图标按钮：hover 灰底，平时透明。
-func smallIconButton(c *ui.Context, t *ui.Theme, label string, icon *ui.SVG, fn func()) {
-	b := ui.ButtonBase(c).Label(label).Width(26).Height(26).Center().Radius(20).Cursor(ui.CursorPointer)
-	if b.Hovered() {
-		b.Background(t.SurfaceHover)
-	} else {
-		b.Background(ui.Color{})
-	}
-	if b.Children(func() {
-		ui.Icon(c, icon).FontSize(12).TextColor(t.TextMuted)
-	}).Clicked() {
-		fn()
-	}
+func smallIconButton(_ *ui.Theme, label string, icon *ui.SVG, fn func()) {
+	b := ui.ButtonBase().Label(label).Style(s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.Radius(20),
+		s.Cursor(s.CursorPointer), s.Background(s.Color{}), s.Hover(s.Background(s.Palette.SurfaceHover)))
+	b.Children(func() {
+		ui.Icon(icon).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	}).OnClick(fn)
 }
 
 // smallDangerIconButton 是轻量危险图标按钮：平时透明底 + 灰色图标，
 // hover 红底 + 白图标（和标题栏关闭按钮同一套配色）。用于删除/断开等操作。
-func smallDangerIconButton(c *ui.Context, t *ui.Theme, label string, icon *ui.SVG, fn func()) {
-	b := ui.ButtonBase(c).Label(label).Width(24).Height(24).Center().Radius(999).Cursor(ui.CursorPointer)
-	hovered := b.Hovered()
-	if hovered {
-		b.Background(t.Danger)
-	} else {
-		b.Background(ui.Color{})
-	}
-	fg := t.TextMuted
-	if hovered {
-		fg = ui.RGB(255, 255, 255)
-	}
-	if b.Children(func() {
-		ui.Icon(c, icon).FontSize(11).TextColor(fg)
-	}).Clicked() {
-		fn()
-	}
+func smallDangerIconButton(_ *ui.Theme, label string, icon *ui.SVG, fn func()) {
+	b := ui.ButtonBase().Label(label).Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Radius(999),
+		s.Cursor(s.CursorPointer), s.Background(s.Color{}), s.Hover(s.Background(s.Palette.Danger)))
+	b.Children(func() {
+		ui.Icon(icon).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+			s.Hover(s.TextColor(s.RGB(255, 255, 255))))
+	}).OnClick(fn)
 }
 
 // proxyGroupCard 是代理分组卡片：标题右侧显示节点数、搜索、本组测速、展开/合并。
-func (a *app) proxyGroupCard(c *ui.Context, group proxyGroup) {
+func (a *app) proxyGroupCard(group proxyGroup) {
+	c := ui.Current()
 	t := c.Theme()
 	// 测试或非常规启动时 app 可能未走 main 里的初始化，这里兜底建表。
 	if a.groupSearch == nil {
@@ -356,67 +333,79 @@ func (a *app) proxyGroupCard(c *ui.Context, group proxyGroup) {
 	if a.groupCollapsed == nil {
 		a.groupCollapsed = make(map[string]bool)
 	}
+	ui.Column().Style(s.Gap(0), s.Padding(5, 5, 10, 10), s.Background(cardBackground()), s.Radius(t.Radius+4)).Children(func() {
+		ui.Dynamic(func() {
+			a.revs.ui.Get()
+			a.proxyGroupCardContent(group, t)
+		})
+	})
+}
+
+// proxyGroupCardContent 画分组卡片内容，随测速/排序/折叠/搜索状态重建。
+func (a *app) proxyGroupCardContent(group proxyGroup, t *ui.Theme) {
 	collapsed := a.groupCollapsed[group.Name]
-	ui.Column(c).Gap(0).Padding(5, 5, 10, 10).Background(cardBackground(t)).Radius(t.Radius + 4).Children(func() {
-		// 整行可点击折叠/展开，鼠标显示小手；行内按钮会自己消费点击，不会冒泡到这里。
-		header := ui.Row(c).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-		if header.Clicked() {
-			a.groupCollapsed[group.Name] = !collapsed
-		}
-		header.Children(func() {
-			ui.Text(c, group.Name).TextColor(t.Accent).Grow(1)
-			ui.Text(c, trf("proxy.group.count", len(group.Proxies))).TextColor(t.TextMuted).FontSize(11)
-			ui.Box(c).Width(10)
-			// 搜索按钮就在原位变成输入框，不额外占用一行。
-			if a.groupSearchOpen[group.Name] {
-				keyword := a.groupSearch[group.Name]
-				ui.Row(c).Width(170).Height(26).AlignItems(ui.Center).Gap(4).
-					Background(t.SurfaceHover).Radius(999).Padding(0, 0, 0, 8).Children(func() {
-					// 去掉输入框自身边框和蓝色聚焦环，只保留胶囊底色的提示；高度压到和普通按钮一致。
-					if ui.TextInput(c, &keyword).Placeholder(tr("proxy.group.searchHint")).FontSize(12).
-						Background(ui.Color{}).BorderWidth(0, 0, 0, 0).Padding(0, 4).
-						FocusRingColor(ui.Color{}).Height(30).Grow(1).Changed() {
-						a.groupSearch[group.Name] = keyword
-					}
-					smallIconButton(c, t, tr("proxy.group.search"), iconSearch, func() {
-						a.groupSearchOpen[group.Name] = false
-						a.groupSearch[group.Name] = ""
+	// 整行可点击折叠/展开，鼠标显示小手；行内按钮会自己消费点击，不会冒泡到这里。
+	header := ui.Row().Style(s.Align(s.Center), s.Cursor(s.CursorPointer))
+	toggleCollapse := func() {
+		a.groupCollapsed[group.Name] = !collapsed
+		a.bumpUI()
+	}
+	header.OnClick(toggleCollapse)
+	header.Children(func() {
+		ui.Text(group.Name).Style(s.TextColor(s.Palette.Accent), s.Grow(1))
+		ui.Text(trf("proxy.group.count", len(group.Proxies))).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(11))
+		ui.Box().Style(s.Width(10))
+		// 搜索按钮就在原位变成输入框，不额外占用一行。
+		if a.groupSearchOpen[group.Name] {
+			keySig := a.groupSearchSignal(group.Name)
+			ui.Row().Style(s.Width(170), s.Height(26), s.Align(s.Center), s.Gap(4), s.Background(s.Palette.SurfaceHover),
+				s.Radius(999), s.Padding(0, 0, 0, 8)).Children(func() {
+				ui.TextInput(keySig).Placeholder(tr("proxy.group.searchHint")).Label(tr("proxy.group.searchHint")).
+					Style(s.FontSize(12), s.Background(s.Transparent),
+						s.Padding(0, 4), s.Height(30), s.Grow(1), s.BorderWidth(0, 0, 0, 0)).FocusRingColor(s.Color{}).
+					OnChange(func() {
+						a.groupSearch[group.Name] = keySig.Peek()
+						// 只过滤节点列表；bumpUI 会连输入框一起重建，焦点会丢。
+						a.bumpSearch()
 					})
+				smallIconButton(t, tr("proxy.group.search"), iconSearch, func() {
+					a.groupSearchOpen[group.Name] = false
+					a.groupSearch[group.Name] = ""
+					a.bumpUI()
 				})
-			} else {
-				smallIconButton(c, t, tr("proxy.group.search"), iconSearch, func() {
-					a.groupSearchOpen[group.Name] = true
-				})
-			}
-			ui.Box(c).Width(4)
-			smallIconButton(c, t, tr("proxy.group.test"), iconRefresh, func() {
-				a.testGroupProxies(group)
 			})
-			ui.Box(c).Width(4)
-			smallIconButton(c, t, tr("proxy.group.speedTest"), iconDownload, func() {
-				a.testGroupDownloadSpeed(group)
+		} else {
+			smallIconButton(t, tr("proxy.group.search"), iconSearch, func() {
+				a.groupSearchOpen[group.Name] = true
+				a.bumpUI()
 			})
-			ui.Box(c).Width(4)
-			collapseIcon, collapseLabel := iconChevronUp, tr("proxy.group.collapse")
-			if collapsed {
-				collapseIcon, collapseLabel = iconChevronDn, tr("proxy.group.expand")
-			}
-			smallIconButton(c, t, collapseLabel, collapseIcon, func() {
-				a.groupCollapsed[group.Name] = !collapsed
-			})
-		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Badge(c, group.Type)
-			if group.Now != "" {
-				ui.Text(c, trf("proxy.current", group.Now)).TextColor(t.TextMuted).FontSize(12)
-			}
-		})
-		if collapsed {
-			return
 		}
+		ui.Box().Style(s.Width(4))
+		smallIconButton(t, tr("proxy.group.test"), iconRefresh, func() { a.testGroupProxies(group) })
+		ui.Box().Style(s.Width(4))
+		smallIconButton(t, tr("proxy.group.speedTest"), iconDownload, func() { a.testGroupDownloadSpeed(group) })
+		ui.Box().Style(s.Width(4))
+		collapseIcon, collapseLabel := iconChevronUp, tr("proxy.group.collapse")
+		if collapsed {
+			collapseIcon, collapseLabel = iconChevronDn, tr("proxy.group.expand")
+		}
+		smallIconButton(t, collapseLabel, collapseIcon, toggleCollapse)
+	})
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Badge(group.Type)
+		if group.Now != "" {
+			ui.Text(trf("proxy.current", group.Now)).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
+		}
+	})
+	if collapsed {
+		return
+	}
+	// 搜索词只驱动这一层：外层 revs.ui 不 bump，输入框节点不会被销毁，
+	// 用户才能连续输入。折叠/排序/测速结果仍由外层重建。
+	ui.Dynamic(func() {
+		a.revs.search.Get()
 		names := sortedProxyNames(group.Proxies, a.proxies, a.nodeSpeeds, a.proxySort)
 		// 标题栏“超时”开关关掉时隐藏延迟测速失败的节点；默认显示。
-		// 只影响展示，测速/切节点按钮仍可用。
 		if a.hideTimeout {
 			visible := make([]string, 0, len(names))
 			for _, name := range names {
@@ -438,13 +427,13 @@ func (a *app) proxyGroupCard(c *ui.Context, group proxyGroup) {
 			names = filtered
 		}
 		if len(names) == 0 {
-			ui.Text(c, tr("proxy.group.noMatch")).TextColor(t.TextMuted).FontSize(12)
+			ui.Text(tr("proxy.group.noMatch")).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
 			return
 		}
 		// 每项固定宽度，Wrap 自动排成整齐的几列。
-		ui.Row(c).Wrap().Gap(10).Padding(10, 0, 0, 0).Children(func() {
+		ui.Row().Style(s.Wrap(true), s.Gap(10), s.Padding(10, 0, 0, 0)).Children(func() {
 			for _, name := range names {
-				a.proxyNode(c, group, name)
+				a.proxyNode(group, name)
 			}
 		})
 	})
@@ -493,29 +482,13 @@ func (a *app) testProxyNames(names []string) {
 		delete(a.failedProxies, name) // 新一轮测速，先清掉旧的失败标记
 	}
 	a.setStatus("proxy.batchStart", a.batchTotal)
+	// v1 视图只建一次：开始测速和自动切到“按延迟”排序都要显式通知页面。
+	a.bumpUI()
 
 	client := a.client
 	go runBatchDelayTest(client, names, batchTestConcurrency,
 		func(name string, delay int, err error) {
-			updateUI(func() {
-				if gen != a.batchRun {
-					return // 期间切了配置，旧结果不再写入
-				}
-				delete(a.testingProxies, name)
-				if err != nil || delay <= 0 {
-					a.failedProxies[name] = true
-					delete(a.measuredDelay, name)
-				} else {
-					delete(a.failedProxies, name)
-					a.measuredDelay[name] = delay
-					if info, ok := a.proxies[name]; ok {
-						info.Delay = delay
-						a.proxies[name] = info
-					}
-				}
-				a.batchDone++
-				a.setStatus("proxy.batchProgress", a.batchDone, a.batchTotal)
-			})
+			updateUI(func() { a.applyDelayResult(name, delay, err, gen) })
 		},
 		func() {
 			updateUI(func() {
@@ -524,8 +497,34 @@ func (a *app) testProxyNames(names []string) {
 				}
 				a.batchTesting = false
 				a.setStatus("proxy.batchDone", a.batchDone, a.batchTotal)
+				a.bumpUI()
 			})
 		})
+}
+
+// applyDelayResult 把一次延迟测速结果写回本地状态并刷新代理页。
+// 调用方必须保证在 UI 线程执行；gen 与当前批次不符时丢弃旧配置的结果。
+func (a *app) applyDelayResult(name string, delay int, err error, gen uint64) {
+	if gen != a.batchRun {
+		return
+	}
+	delete(a.testingProxies, name)
+	if err != nil || delay <= 0 {
+		a.failedProxies[name] = true
+		delete(a.measuredDelay, name)
+	} else {
+		delete(a.failedProxies, name)
+		a.measuredDelay[name] = delay
+		if info, ok := a.proxies[name]; ok {
+			info.Delay = delay
+			a.proxies[name] = info
+		}
+	}
+	a.batchDone++
+	a.setStatus("proxy.batchProgress", a.batchDone, a.batchTotal)
+	// 关键：setStatus 只刷新状态栏。v1 的保留式视图必须显式 bump，
+	// 否则状态栏显示“测速完成 81/81”，节点卡片却还停在“测试”。
+	a.bumpUI()
 }
 
 // testProxy 在后台测速，完成后把延迟写回对应节点并刷新状态栏。
@@ -545,10 +544,13 @@ func (a *app) testProxy(name string) {
 	}
 	a.testingProxies[name] = true
 	delete(a.failedProxies, name) // 开始重测，先清掉旧的失败标记
+	a.bumpUI()                    // 卡片先切成“测试中”
 	c := a.client
 	go func() {
 		delay, err := c.testProxyDelay(name)
 		updateUI(func() {
+			// 成功/失败都要重建卡片，不能让旧“测试”文字留在屏幕上。
+			defer a.bumpUI()
 			delete(a.testingProxies, name) // 只清除自己，不影响其它正在测速的节点
 			if err != nil || delay <= 0 {
 				// 超时/不可达：meow 返回 504/503 或 delay=0，显式标记让卡片显示"超时"，

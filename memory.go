@@ -184,9 +184,7 @@ func (a *app) startMemoryTicker() {
 					return
 				}
 				a.memText = text
-				for _, w := range mygo.Windows() {
-					w.Invalidate()
-				}
+				a.bumpStats()
 			})
 		}
 	}()

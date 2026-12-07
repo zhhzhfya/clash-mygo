@@ -5,137 +5,139 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // kernelPage 是内核设置页：把 meow-rs 通过 PATCH /configs 暴露的配置项
 // 做成可编辑控件。截图里属于 Clash Verge 客户端自身、内核没有的项
 // （日志保留天数 / 日志上限 / 禁止写文件 / 用户验证）不在这里。
-func (a *app) kernelPage(c *ui.Context) {
+func (a *app) kernelPage() {
+	c := ui.Current()
 	t := c.Theme()
 
-	// 只要用户没在编辑，就把内核当前值同步到文本缓冲，保证显示的永远是最新配置；
-	// 一旦开始输入（kernelDirty=true）就保留用户内容，直到点「应用」发完 PATCH。
-	if !a.kernelDirty {
-		a.syncKernelDraft()
-	}
-
-	ui.Scroll(c).Fill().Padding(12, 10, 20, 10).Gap(10).Children(func() {
-		// ── 监听端口 ──────────────────────────────────────────
-		card(c, tr("kernel.section.ports"), func() {
-			kernelRow(c, tr("kernel.mixedPort"), func() {
-				a.kernelNumberInput(c, t, &a.kernelMixedPort, func(v int) {
-					a.kernelWriteYAML(map[string]string{"mixed-port": strconv.Itoa(v)}, map[string]any{"mixed-port": v})
-				})
-			})
-			kernelRow(c, tr("kernel.socksPort"), func() {
-				a.kernelNumberInput(c, t, &a.kernelSocksPort, func(v int) {
-					a.kernelWriteYAML(map[string]string{"socks-port": strconv.Itoa(v)}, map[string]any{"socks-port": v})
-				})
-			})
-			kernelRow(c, tr("kernel.httpPort"), func() {
-				a.kernelNumberInput(c, t, &a.kernelHTTPPort, func(v int) {
-					a.kernelWriteYAML(map[string]string{"port": strconv.Itoa(v)}, map[string]any{"port": v})
-				})
-			})
-			kernelRow(c, tr("kernel.bindAddress"), func() {
-				ui.TextInput(c, &a.kernelBindAddress).Width(130).FontSize(12).
-					OnChange(func() { a.kernelDirty = true })
-				a.kernelApplyButton(c, t, func() {
-					a.kernelWriteYAML(map[string]string{"bind-address": a.kernelBindAddress}, map[string]any{"bind-address": a.kernelBindAddress})
-				})
-			})
-			kernelRow(c, tr("kernel.secret"), func() {
-				// 生成按钮是圆形图标按钮，放在输入框前面。
-				a.smallRoundIconButton(c, t, tr("kernel.generate"), iconRefresh, func() {
-					a.kernelSecret = randomSecret()
-					a.kernelDirty = true
-				}, false)
-				ui.TextInput(c, &a.kernelSecret).Width(130).FontSize(12).
-					OnChange(func() { a.kernelDirty = true })
-				a.kernelApplyButton(c, t, func() {
-					// meow 源码明确：改 secret 必须重启内核，PATCH 和 PUT 都会被拒。
-					a.kernelRestartYAML(map[string]string{"secret": a.kernelSecret},
-						map[string]any{"secret": a.kernelSecret}, a.kernelSecret)
-				})
-			})
-		})
-
-		// ── 网络与协议 ────────────────────────────────────────
-		card(c, tr("kernel.section.network"), func() {
-			kernelRow(c, tr("kernel.allowLan"), func() {
-				if ui.Switch(c, &a.cfg.AllowLAN).Changed() {
-					v := a.cfg.AllowLAN
-					a.kernelWriteYAML(map[string]string{"allow-lan": yamlBool(v)}, map[string]any{"allow-lan": v})
-				}
-			})
-			kernelRow(c, tr("kernel.ipv6"), func() {
-				if ui.Switch(c, &a.cfg.IPv6).Changed() {
-					v := a.cfg.IPv6
-					a.kernelWriteYAML(map[string]string{"ipv6": yamlBool(v)}, map[string]any{"ipv6": v})
-				}
-			})
-			kernelRow(c, tr("kernel.tcpConcurrent"), func() {
-				// tcp-concurrent 在 meow 的 PATCH 白名单里，可直接增量修改、不重载、不断连。
-				if ui.Switch(c, &a.cfg.TCPConcurrent).Changed() {
-					a.patchKernel(map[string]any{"tcp-concurrent": a.cfg.TCPConcurrent})
-				}
-			})
-			kernelRow(c, tr("kernel.unifiedDelay"), func() {
-				if ui.Switch(c, &a.cfg.UnifiedDelay).Changed() {
-					v := a.cfg.UnifiedDelay
-					a.kernelWriteYAML(map[string]string{"unified-delay": yamlBool(v)}, map[string]any{"unified-delay": v})
-				}
-			})
-			kernelRow(c, tr("kernel.sniffing"), func() {
-				if ui.Switch(c, &a.cfg.Sniffing).Changed() {
-					v := a.cfg.Sniffing
-					a.kernelWriteYAML(map[string]string{"sniffing": yamlBool(v)}, map[string]any{"sniffing": v})
-				}
-			})
-			kernelRow(c, tr("kernel.skipAuthPrefixes"), func() {
-				ui.TextInput(c, &a.kernelSkipAuth).Width(280).FontSize(12).
-					OnChange(func() { a.kernelDirty = true })
-				a.kernelApplyButton(c, t, func() {
-					parts := strings.FieldsFunc(a.kernelSkipAuth, func(r rune) bool {
-						return r == ',' || r == '\n' || r == ' '
+	ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(12, 10, 20, 10), style.Gap(10)).Children(func() {
+		// MyGo 1.0 视图只构建一次：后台 refresh 后的配置变化由 ui 信号重建页面。
+		ui.Dynamic(func() {
+			a.revs.ui.Get()
+			// 只要用户没在编辑，就把内核当前值同步到文本缓冲，保证显示的永远是最新配置；
+			// 一旦开始输入（kernelDirty=true）就保留用户内容，直到点「应用」发完 PATCH。
+			if !a.kernelDirty {
+				a.syncKernelDraft()
+			}
+			// ── 监听端口 ──────────────────────────────────────────
+			card(tr("kernel.section.ports"), func() {
+				kernelRow(tr("kernel.mixedPort"), func() {
+					a.kernelNumberInput(t, &a.kernelMixedPort, func(v int) {
+						a.kernelWriteYAML(map[string]string{"mixed-port": strconv.Itoa(v)}, map[string]any{"mixed-port": v})
 					})
-					a.kernelWriteYAML(map[string]string{"skip-auth-prefixes": yamlStringList(parts)},
-						map[string]any{"skip-auth-prefixes": parts})
+				})
+				kernelRow(tr("kernel.socksPort"), func() {
+					a.kernelNumberInput(t, &a.kernelSocksPort, func(v int) {
+						a.kernelWriteYAML(map[string]string{"socks-port": strconv.Itoa(v)}, map[string]any{"socks-port": v})
+					})
+				})
+				kernelRow(tr("kernel.httpPort"), func() {
+					a.kernelNumberInput(t, &a.kernelHTTPPort, func(v int) {
+						a.kernelWriteYAML(map[string]string{"port": strconv.Itoa(v)}, map[string]any{"port": v})
+					})
+				})
+				kernelRow(tr("kernel.bindAddress"), func() {
+					a.input(&a.kernelBindAddress).Style(style.Width(130), style.FontSize(12)).
+						OnChange(func() { a.kernelDirty = true })
+					a.kernelApplyButton(t, func() {
+						a.kernelWriteYAML(map[string]string{"bind-address": a.kernelBindAddress}, map[string]any{"bind-address": a.kernelBindAddress})
+					})
+				})
+				kernelRow(tr("kernel.secret"), func() {
+					// 生成按钮是圆形图标按钮，放在输入框前面。
+					a.smallRoundIconButton(t, tr("kernel.generate"), iconRefresh, func() {
+						a.kernelSecret = randomSecret()
+						a.S(&a.kernelSecret).Set(a.kernelSecret)
+						a.kernelDirty = true
+					}, false)
+					a.input(&a.kernelSecret).Style(style.Width(130), style.FontSize(12)).
+						OnChange(func() { a.kernelDirty = true })
+					a.kernelApplyButton(t, func() {
+						// meow 源码明确：改 secret 必须重启内核，PATCH 和 PUT 都会被拒。
+						a.kernelRestartYAML(map[string]string{"secret": a.kernelSecret},
+							map[string]any{"secret": a.kernelSecret}, a.kernelSecret)
+					})
 				})
 			})
-		})
 
-		// ── 存储与日志 ────────────────────────────────────────
-		card(c, tr("kernel.section.storage"), func() {
-			kernelRow(c, tr("kernel.storeSelected"), func() {
-				if ui.Switch(c, &a.cfg.StoreSelected).Changed() {
-					v := a.cfg.StoreSelected
-					a.kernelWriteYAML(map[string]string{"store-selected": yamlBool(v)}, map[string]any{"store-selected": v})
-				}
+			// ── 网络与协议 ────────────────────────────────────────
+			card(tr("kernel.section.network"), func() {
+				kernelRow(tr("kernel.allowLan"), func() {
+					a.toggle(&a.cfg.AllowLAN, tr("kernel.allowLan")).OnChange(func() {
+						v := a.cfg.AllowLAN
+						a.kernelWriteYAML(map[string]string{"allow-lan": yamlBool(v)}, map[string]any{"allow-lan": v})
+					})
+				})
+				kernelRow(tr("kernel.ipv6"), func() {
+					a.toggle(&a.cfg.IPv6, tr("kernel.ipv6")).OnChange(func() {
+						v := a.cfg.IPv6
+						a.kernelWriteYAML(map[string]string{"ipv6": yamlBool(v)}, map[string]any{"ipv6": v})
+					})
+				})
+				kernelRow(tr("kernel.tcpConcurrent"), func() {
+					// tcp-concurrent 在 meow 的 PATCH 白名单里，可直接增量修改、不重载、不断连。
+					a.toggle(&a.cfg.TCPConcurrent, tr("kernel.tcpConcurrent")).OnChange(func() {
+						a.patchKernel(map[string]any{"tcp-concurrent": a.cfg.TCPConcurrent})
+					})
+				})
+				kernelRow(tr("kernel.unifiedDelay"), func() {
+					a.toggle(&a.cfg.UnifiedDelay, tr("kernel.unifiedDelay")).OnChange(func() {
+						v := a.cfg.UnifiedDelay
+						a.kernelWriteYAML(map[string]string{"unified-delay": yamlBool(v)}, map[string]any{"unified-delay": v})
+					})
+				})
+				kernelRow(tr("kernel.sniffing"), func() {
+					a.toggle(&a.cfg.Sniffing, tr("kernel.sniffing")).OnChange(func() {
+						v := a.cfg.Sniffing
+						a.kernelWriteYAML(map[string]string{"sniffing": yamlBool(v)}, map[string]any{"sniffing": v})
+					})
+				})
+				kernelRow(tr("kernel.skipAuthPrefixes"), func() {
+					a.input(&a.kernelSkipAuth).Style(style.Width(280), style.FontSize(12)).
+						OnChange(func() { a.kernelDirty = true })
+					a.kernelApplyButton(t, func() {
+						parts := strings.FieldsFunc(a.kernelSkipAuth, func(r rune) bool {
+							return r == ',' || r == '\n' || r == ' '
+						})
+						a.kernelWriteYAML(map[string]string{"skip-auth-prefixes": yamlStringList(parts)},
+							map[string]any{"skip-auth-prefixes": parts})
+					})
+				})
 			})
-			kernelRow(c, tr("kernel.storeFakeIP"), func() {
-				if ui.Switch(c, &a.cfg.StoreFakeIP).Changed() {
-					v := a.cfg.StoreFakeIP
-					a.kernelWriteYAML(map[string]string{"store-fake-ip": yamlBool(v)}, map[string]any{"store-fake-ip": v})
-				}
-			})
-			kernelRow(c, tr("kernel.disableKeepAlive"), func() {
-				if ui.Switch(c, &a.cfg.DisableKeepAlive).Changed() {
-					a.patchKernel(map[string]any{"disable-keep-alive": a.cfg.DisableKeepAlive})
-				}
-			})
-			kernelRow(c, tr("kernel.logLevel"), func() {
-				sel := ui.Select(c, &a.cfg.LogLevel, kernelLogLevels).Width(150).FontSize(12)
-				if sel.Changed() {
-					a.patchKernel(map[string]any{"log-level": a.cfg.LogLevel})
-				}
-			})
-			kernelRow(c, tr("kernel.findProcessMode"), func() {
-				sel := ui.Select(c, &a.cfg.FindProcessMode, kernelProcessModes).Width(150).FontSize(12)
-				if sel.Changed() {
-					a.patchKernel(map[string]any{"find-process-mode": a.cfg.FindProcessMode})
-				}
+
+			// ── 存储与日志 ────────────────────────────────────────
+			card(tr("kernel.section.storage"), func() {
+				kernelRow(tr("kernel.storeSelected"), func() {
+					a.toggle(&a.cfg.StoreSelected, tr("kernel.storeSelected")).OnChange(func() {
+						v := a.cfg.StoreSelected
+						a.kernelWriteYAML(map[string]string{"store-selected": yamlBool(v)}, map[string]any{"store-selected": v})
+					})
+				})
+				kernelRow(tr("kernel.storeFakeIP"), func() {
+					a.toggle(&a.cfg.StoreFakeIP, tr("kernel.storeFakeIP")).OnChange(func() {
+						v := a.cfg.StoreFakeIP
+						a.kernelWriteYAML(map[string]string{"store-fake-ip": yamlBool(v)}, map[string]any{"store-fake-ip": v})
+					})
+				})
+				kernelRow(tr("kernel.disableKeepAlive"), func() {
+					a.toggle(&a.cfg.DisableKeepAlive, tr("kernel.disableKeepAlive")).OnChange(func() {
+						a.patchKernel(map[string]any{"disable-keep-alive": a.cfg.DisableKeepAlive})
+					})
+				})
+				kernelRow(tr("kernel.logLevel"), func() {
+					a.choice(&a.cfg.LogLevel, kernelLogLevels).Style(style.Width(150), style.FontSize(12)).
+						OnChange(func() { a.patchKernel(map[string]any{"log-level": a.cfg.LogLevel}) })
+				})
+				kernelRow(tr("kernel.findProcessMode"), func() {
+					a.choice(&a.cfg.FindProcessMode, kernelProcessModes).Style(style.Width(150), style.FontSize(12)).
+						OnChange(func() { a.patchKernel(map[string]any{"find-process-mode": a.cfg.FindProcessMode}) })
+				})
 			})
 		})
 	})
@@ -148,9 +150,9 @@ var (
 )
 
 // kernelRow 是一行设置项：左侧标题，右侧控件。
-func kernelRow(c *ui.Context, label string, control func()) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(2, 0).Children(func() {
-		ui.Text(c, label).Grow(1).FontSize(13)
+func kernelRow(label string, control func()) {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12), style.Padding(2, 0)).Children(func() {
+		ui.Text(label).Style(style.Grow(1), style.FontSize(13))
 		control()
 	})
 }
@@ -158,12 +160,11 @@ func kernelRow(c *ui.Context, label string, control func()) {
 // kernelNumberInput 是端口输入：普通 TextInput，每帧把缓冲清洗成纯数字（MyGo 的
 // OnTextKey 只接收不产生字符的按键，拦不住字母），所以只有数字能留在框里；
 // 聚焦时按 ↑ / ↓ 让端口数字 +1 / -1（钳制在 0-65535），点「应用」时才 PATCH。
-func (a *app) kernelNumberInput(c *ui.Context, t *ui.Theme, value *string, apply func(int)) {
+func (a *app) kernelNumberInput(t *ui.Theme, value *string, apply func(int)) {
 	if digitsOnly(*value) != *value {
 		*value = digitsOnly(*value)
 	}
-	ui.TextInput(c, value).Width(60).FontSize(12).MaxLength(5).
-		OnChange(func() { a.kernelDirty = true }).
+	a.input(value).MaxLength(5).
 		OnTextKey(func(k ui.TextKey) bool {
 			if k.Mods != 0 || (k.Key != ui.KeyUp && k.Key != ui.KeyDown) {
 				return false // 其他按键交给输入框默认处理
@@ -174,12 +175,17 @@ func (a *app) kernelNumberInput(c *ui.Context, t *ui.Theme, value *string, apply
 			}
 			next := stepPortText(k.Text(), delta)
 			if next != k.Text() {
+				// SetText 只改控件信号（MyGo 1.0 视为程序写入，不触发 OnChange），
+				// 所以要把字段一起写回，否则端口缓冲仍是旧值。
+				*value = next
 				k.SetText(next)
 				a.kernelDirty = true
 			}
 			return true // ↑/↓ 已消费，避免光标移动
-		})
-	a.kernelApplyButton(c, t, func() {
+		}).Style(style.Width(60), style.FontSize(12)).
+		OnChange(func() { a.kernelDirty = true })
+
+	a.kernelApplyButton(t, func() {
 		n, err := strconv.Atoi(*value)
 		if err != nil || n < 0 || n > 65535 {
 			a.setStatus("kernel.invalidPort")
@@ -231,8 +237,8 @@ func randomSecret() string {
 }
 
 // kernelApplyButton 是每行右侧的「应用」按钮：圆形对勾图标，hover 加深、小手光标。
-func (a *app) kernelApplyButton(c *ui.Context, t *ui.Theme, fn func()) {
-	a.smallRoundIconButton(c, t, tr("kernel.apply"), iconCheck, fn, false)
+func (a *app) kernelApplyButton(t *ui.Theme, fn func()) {
+	a.smallRoundIconButton(t, tr("kernel.apply"), iconCheck, fn, false)
 }
 
 // syncKernelDraft 把内核当前值同步到文本缓冲。

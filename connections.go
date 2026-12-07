@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -146,126 +147,136 @@ func connMatches(conn connectionInfo, q string) bool {
 }
 
 // connectionsPage 连接管理页：活动/已关闭标签、搜索、排序、连接卡片列表。
-func (a *app) connectionsPage(c *ui.Context) {
-	t := c.Theme()
-	ui.Scroll(c).Fill().Padding(12, 10, 20, 10).Gap(10).Children(func() {
-		ui.Column(c).Gap(10).Children(func() {
-			// 顶部工具栏：活动/已关闭 + 搜索 + 排序 + 关闭全部。
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-				active := len(a.connections)
-				closed := len(a.closedConnections)
-				labels := []string{trf("conn.tab.active", active), trf("conn.tab.closed", closed)}
-				parts := segmentedWithPointer(c, &a.connTab, labels...)
-				parts.Track.Label("conn.tabs")
-				if parts.Track.Changed() {
-					a.connPageIndex = 0
-				}
+func (a *app) connectionsPage() {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12, 10, 20, 10), s.Gap(10)).Children(func() {
+		ui.Dynamic(func() {
+			a.revs.ui.Get()
+			a.connectionsContent()
+		})
+	})
+}
 
-				ui.TextInput(c, &a.connFilter).Placeholder(tr("conn.search")).Grow(1).FontSize(12)
-				sortOpts := a.connSortOptions()
-				// 首次进入或切换语言后，选中项文案会变；按当前排序索引重新取新语言的文案，
-				// 这样切语言不会把用户选的排序重置成"时间"。
-				if a.connSortIndex(a.connSortLabel) < 0 {
-					idx := a.connSort
-					if idx < 0 || idx >= len(sortOpts) {
-						idx = connSortTime
-					}
-					a.connSortLabel = sortOpts[idx]
-					a.connSortApplied = a.connSortLabel
+func (a *app) connectionsContent() {
+	ui.Column().Style(s.Gap(10)).Children(func() {
+		// 顶部工具栏：活动/已关闭 + 搜索 + 排序 + 关闭全部。
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+			active := len(a.connections)
+			closed := len(a.closedConnections)
+			labels := []string{trf("conn.tab.active", active), trf("conn.tab.closed", closed)}
+			tabSig := a.I(&a.connTab)
+			parts := segmentedWithPointer(tabSig, func() {
+				// 同标题栏排序控件：Signal 的新值要写回字段，
+				// 否则随后的 bumpUI 会把选中项同步回旧值，点击看起来无效。
+				a.connTab = tabSig.Peek()
+				a.connPageIndex = 0
+				a.bumpUI()
+			}, false, labels...)
+			parts.Group.Label("conn.tabs")
+
+			a.input(&a.connFilter).Placeholder(tr("conn.search")).Style(s.Grow(1), s.FontSize(12)).
+				OnChange(func() { a.bumpUI() })
+			sortOpts := a.connSortOptions()
+			// 首次进入或切换语言后，选中项文案会变；按当前排序索引重新取新语言的文案。
+			if a.connSortIndex(a.connSortLabel) < 0 {
+				idx := a.connSort
+				if idx < 0 || idx >= len(sortOpts) {
+					idx = connSortTime
 				}
-				ui.Select(c, &a.connSortLabel, sortOpts).Width(110).FontSize(12)
-				if a.connSortLabel != a.connSortApplied {
+				a.connSortLabel = sortOpts[idx]
+				a.connSortApplied = a.connSortLabel
+			}
+			a.choice(&a.connSortLabel, sortOpts).Style(s.Width(110), s.FontSize(12)).
+				OnChange(func() {
 					a.connSortApplied = a.connSortLabel
 					a.connSort = a.connSortIndex(a.connSortLabel)
 					a.connPageIndex = 0
-				}
-				if ui.Button(c, tr("conn.closeAll")).Width(80).FontSize(12).Clicked() {
-					a.closeAllConnections()
-				}
+					a.bumpUI()
+				})
+			ui.Button(tr("conn.closeAll")).Style(s.Width(80), s.FontSize(12)).OnClick(func() {
+				a.closeAllConnections()
+				a.bumpUI()
 			})
+		})
 
-			// 当前标签的数据源：活动连接或本地记录的已关闭连接。
-			list := a.connections
-			if a.connTab == 1 {
-				list = a.closedConnections
+		// 当前标签的数据源：活动连接或本地记录的已关闭连接。
+		list := a.connections
+		if a.connTab == 1 {
+			list = a.closedConnections
+		}
+		filtered := make([]connectionInfo, 0, len(list))
+		q := strings.TrimSpace(a.connFilter)
+		for _, conn := range list {
+			if connMatches(conn, q) {
+				filtered = append(filtered, conn)
 			}
-			filtered := make([]connectionInfo, 0, len(list))
-			q := strings.TrimSpace(a.connFilter)
-			for _, conn := range list {
-				if connMatches(conn, q) {
-					filtered = append(filtered, conn)
-				}
-			}
-			sortConnections(filtered, a.connSort)
+		}
+		sortConnections(filtered, a.connSort)
 
-			if len(filtered) == 0 {
-				ui.Text(c, tr("conn.empty")).TextColor(t.TextMuted).FontSize(12)
-				return
-			}
+		if len(filtered) == 0 {
+			ui.Text(tr("conn.empty")).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
+			return
+		}
 
-			pages := (len(filtered) + connPageSize - 1) / connPageSize
-			if a.connPageIndex >= pages {
-				a.connPageIndex = pages - 1
-			}
-			if a.connPageIndex < 0 {
-				a.connPageIndex = 0
-			}
-			start := a.connPageIndex * connPageSize
-			end := start + connPageSize
-			if end > len(filtered) {
-				end = len(filtered)
-			}
-			ui.Text(c, trf("conn.page", a.connPageIndex+1, pages, len(filtered))).
-				TextColor(t.TextMuted).FontSize(12)
-			for _, conn := range filtered[start:end] {
-				a.connectionCard(c, conn)
-			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c, tr("conn.prev")).Width(70).FontSize(12).Clicked() && a.connPageIndex > 0 {
-					a.connPageIndex--
-				}
-				if ui.Button(c, tr("conn.next")).Width(70).FontSize(12).Clicked() && a.connPageIndex < pages-1 {
-					a.connPageIndex++
-				}
-			})
+		pages := (len(filtered) + connPageSize - 1) / connPageSize
+		if a.connPageIndex >= pages {
+			a.connPageIndex = pages - 1
+		}
+		if a.connPageIndex < 0 {
+			a.connPageIndex = 0
+		}
+		start := a.connPageIndex * connPageSize
+		end := start + connPageSize
+		if end > len(filtered) {
+			end = len(filtered)
+		}
+		ui.Text(trf("conn.page", a.connPageIndex+1, pages, len(filtered))).
+			Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
+		for _, conn := range filtered[start:end] {
+			a.connectionCard(conn)
+		}
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Button(tr("conn.prev")).Style(s.Width(70), s.FontSize(12)).Disabled(a.connPageIndex <= 0).
+				OnClick(func() { a.connPageIndex--; a.bumpUI() })
+			ui.Button(tr("conn.next")).Style(s.Width(70), s.FontSize(12)).Disabled(a.connPageIndex >= pages-1).
+				OnClick(func() { a.connPageIndex++; a.bumpUI() })
 		})
 	})
 }
 
 // connectionCard 画一条连接卡片，仿 Verge：首行 "源IP → 目标" + 相对时间 + 关闭，
 // 第二行三个气泡：类型(网络) / 节点 / 上传下载。
-func (a *app) connectionCard(c *ui.Context, conn connectionInfo) {
-	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(8).Padding(10, 14).Background(cardBackground(t)).Radius(10).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Icon(c, iconNetwork).FontSize(16).TextColor(t.Accent)
-			ui.Text(c, connTitle(conn)).Grow(1).FontSize(13)
+func (a *app) connectionCard(conn connectionInfo) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(10, 14), s.Background(cardBackground()), s.Radius(10)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+			ui.Icon(iconNetwork).Style(s.FontSize(16), s.TextColor(s.Palette.Accent))
+			ui.Text(connTitle(conn)).Style(s.Grow(1), s.FontSize(13))
 
 			key, args := connRelativeTime(connectionElapsed(conn.Start))
-			ui.Text(c, trf(key, args...)).TextColor(t.TextMuted).FontSize(12)
-			a.connCloseButton(c, conn)
+			ui.Text(trf(key, args...)).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
+			a.connCloseButton(conn)
 		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			connChip(c, connTypeLabel(conn))
-			connChip(c, connNodeLabel(conn))
-			connChip(c, fmt.Sprintf("↑ %s ↓ %s", formatBytes(conn.Upload), formatBytes(conn.Download)))
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			connChip(connTypeLabel(conn))
+			connChip(connNodeLabel(conn))
+			connChip(fmt.Sprintf("↑ %s ↓ %s", formatBytes(conn.Upload), formatBytes(conn.Download)))
 		})
 	})
 }
 
 // connCloseButton 是连接卡片上的断开按钮：复用通用危险图标按钮。
-func (a *app) connCloseButton(c *ui.Context, conn connectionInfo) {
-	smallDangerIconButton(c, c.Theme(), tr("conn.closeOne"), iconClose, func() {
+func (a *app) connCloseButton(conn connectionInfo) {
+	c := ui.Current()
+	smallDangerIconButton(c.Theme(), tr("conn.closeOne"), iconClose, func() {
 		a.closeConnection(conn)
 	})
 }
 
 // connChip 画连接卡片第二行的小气泡：浅灰底、细边框、圆角。
-func connChip(c *ui.Context, text string) {
-	t := c.Theme()
-	ui.Row(c).Center().Padding(3, 8).Radius(6).
-		Background(t.Surface).Border(1, t.Border).Children(func() {
-		ui.Text(c, text).FontSize(11).TextColor(t.Text)
+func connChip(text string) {
+	ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Padding(3, 8), s.Radius(6), s.Background(s.Palette.
+		Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
+		Border)).Children(func() {
+		ui.Text(text).Style(s.FontSize(11), s.TextColor(s.Palette.Text))
 	})
 }
 

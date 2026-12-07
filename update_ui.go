@@ -62,6 +62,8 @@ func (a *app) beginUpdate() {
 			updateUI(func() {
 				a.updateProgress = progress
 				a.updateSpeed = text
+				// v1 保留式视图：进度数值变了必须 bump，进度条/百分比/速度才会重绘。
+				a.bumpUI()
 			})
 		})
 		updateUI(func() {

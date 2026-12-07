@@ -1,8 +1,9 @@
 package main
 
 import (
-	"fmt"
+	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
 )
@@ -25,40 +26,53 @@ func (a *app) pushTrafficSample(tr trafficData) {
 // sidebarTrafficChart 在侧边栏底部画上传 / 下载速率折线图。
 // 数据来自概览页同一份 /traffic 轮询结果，纵轴按当前窗口峰值自适应，
 // 这样低流量时曲线也能看出起伏，而不是贴着底边一条直线。
-func (a *app) sidebarTrafficChart(c *ui.Context) {
-	t := c.Theme()
-	selected := a.sidebarActive("/connections")
+func (a *app) sidebarTrafficChart() {
 	// 图表外围留 10px 边距；图本身圆角 10px；小手光标，点击跳到连接页。
 	// ButtonBase 是横向 Row，内部再套一个 Column，保持标题在上、曲线在下。
-	ui.Row(c).FillWidth().Padding(8, 8, 0, 8).Children(func() {
-		card := ui.ButtonBase(c).Label("/connections").FillWidth().Height(92).
-			Padding(10, 10, 10, 10).Radius(10).
-			Cursor(ui.CursorPointer)
-		bg := sidebarCardNavStyle(t, selected, card.Hovered())
-		card.Background(bg)
-		if card.Children(func() {
-			ui.Column(c).Fill().Gap(6).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Text(c, tr("nav.connections")).FontSize(11).TextColor(sidebarNavTextColor(t, selected, t.TextMuted))
-					// 活动连接数徽标：有连接才显示，样式和原来的连接小卡片一致。
-					if a.connCount > 0 {
-						badgeBg, badgeFg := t.SurfaceHover, t.TextMuted
-						if selected {
-							badgeBg, badgeFg = t.Accent.Alpha(0.18), t.Accent
-						}
-						badge := ui.Row(c).Center().Padding(1, 6).Radius(9).Background(badgeBg)
-						badge.Children(func() {
-							ui.Text(c, fmt.Sprintf("%d", a.connCount)).FontSize(10).TextColor(badgeFg)
-						})
+	// 不包 ui.Dynamic：节点只建一次，连接数/流量用函数式文本 + Draw 重绘更新，
+	// 避免每秒 ticker 重建节点导致点击丢失。选中态用响应式属性跟随路由。
+	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 8, 0, 8)).Children(func() {
+		card := ui.ButtonBase().Label("/connections").Style(s.Width(s.Fill), s.Height(92), s.Padding(10, 10, 10, 10),
+			s.Radius(10), s.Cursor(s.CursorPointer), s.Background(a.navBg("/connections")),
+			s.Hover(s.Background(s.Palette.SurfaceHover)))
+		card.Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(6)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Text(tr("nav.connections")).Style(s.FontSize(11),
+						s.TextColor(a.navTextColor("/connections", s.Palette.TextMuted)))
+					// 活动连接数徽标：函数式文本跟随 stats 信号，数量变化立即更新。
+					countText := func() string {
+						a.revs.stats.Get()
+						return strconv.Itoa(a.connCount)
 					}
-					ui.Box(c).Grow(1).Height(1)
-					ui.Text(c, "↓ "+formatBytes(a.traffic.Down)+"/s").FontSize(11).TextColor(sidebarNavTextColor(t, selected, t.Success))
+					countVisible := func() bool {
+						a.revs.stats.Get()
+						return a.connCount > 0
+					}
+					ui.Show(countVisible, func() {
+						badge := ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Padding(1, 6),
+							s.Radius(9), s.Background(func() s.Color {
+								if a.sidebarActive("/connections") {
+									return s.Palette.Accent.Alpha(0.18)
+								}
+								return s.Palette.SurfaceHover
+							}))
+						badge.Children(func() {
+							ui.Text(countText).Style(s.FontSize(10), s.TextColor(a.navTextColor("/connections", s.Palette.TextMuted)))
+						})
+					})
+					ui.Box().Style(s.Grow(1), s.Height(1))
+					ui.Text(func() string {
+						a.revs.stats.Get()
+						return "↓ " + formatBytes(a.traffic.Down) + "/s"
+					}).Style(s.FontSize(11), s.TextColor(a.navTextColor("/connections", s.Palette.Success)))
 				})
-				ui.Box(c).FillWidth().Grow(1).Draw(func(p *ui.Painter, r ui.Rect) {
+				chartBox := ui.Box().Style(s.Width(s.Fill), s.Grow(1))
+				chartBox.Draw(func(p *ui.Painter, r ui.Rect) {
 					// 中位基线，给曲线一个参照；选中时改成淡蓝线。
-					baseline := t.Border
-					if selected {
-						baseline = t.Accent.Alpha(0.35)
+					baseline := s.Palette.Border
+					if a.sidebarActive("/connections") {
+						baseline = s.Palette.Accent.Alpha(0.35)
 					}
 					p.Line(r.X, r.Y+r.H/2, r.X+r.W, r.Y+r.H/2, 1, baseline)
 
@@ -76,7 +90,7 @@ func (a *app) sidebarTrafficChart(c *ui.Context) {
 							max = a.trafficDown[i]
 						}
 					}
-					line := func(values []float32, color ui.Color) {
+					line := func(values []float32, color s.Color) {
 						pts := make([][2]float32, 0, n)
 						for i, v := range values {
 							pts = append(pts, [2]float32{
@@ -88,14 +102,16 @@ func (a *app) sidebarTrafficChart(c *ui.Context) {
 							p.StrokePolyline(pts, 1.5, color)
 						})
 					}
-					upload := ui.RGB(240, 150, 60)
-					line(a.trafficDown, t.Success)
+					upload := s.RGB(240, 150, 60)
+					line(a.trafficDown, s.Palette.Success)
 					line(a.trafficUp, upload)
 				})
+				// 每秒流量更新只重绘曲线，不重建卡片节点。
+				ui.Watch(func() uint64 { return a.revs.stats.Get() }, func(_, _ uint64) { chartBox.Repaint() })
 			})
-		}).Clicked() {
+		}).OnClick(func() {
 			a.router.Push("/connections")
 			a.refresh()
-		}
+		})
 	})
 }
