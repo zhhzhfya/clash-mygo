@@ -146,11 +146,11 @@ type app struct {
 	nodeSpeeds            map[string]float64 // 下载速度，字节/秒
 	failedSpeeds          map[string]bool    // 下载测速失败
 
-	proxySort              int               // 代理页排序：0=按名称（默认），1=按延迟，2=按下载速度
+	proxySort              int                 // 代理页排序：0=按名称（默认），1=按延迟，2=按下载速度
 	hideTimeout            bool              // 代理页是否隐藏测速超时的节点；false=显示（默认）
-	groupSearch            map[string]string // 每个代理组的搜索词
-	groupSearchOpen        map[string]bool   // 每个代理组的搜索框是否展开
-	groupCollapsed         map[string]bool   // 每个代理组是否折叠
+	groupSearch            map[string]string   // 每个代理组的搜索词
+	groupSearchOpen        map[string]bool     // 每个代理组的搜索框是否展开
+	groupCollapsed         map[string]bool     // 每个代理组是否折叠
 	ruleType, rulePayload  string
 	ruleTarget, ruleFilter string
 	rulePageIndex          int // 规则分页，从 0 开始

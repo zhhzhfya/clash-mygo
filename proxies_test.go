@@ -313,3 +313,139 @@ func TestDelayButtonHoverVisibleOnUnselectedCard(t *testing.T) {
 			before[0], before[1], before[2], after[0], after[1], after[2])
 	}
 }
+
+// GridView：同一分组内卡片等宽铺满，窗口变化时保持等宽（列数按 CellSize 变化）。
+func TestProxyCardGridViewEqualWidth(t *testing.T) {
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+		groups: []proxyGroup{{
+			Name: "测试组", Type: "select", Proxies: []string{"短", "一个比较长的节点名字用于撑开卡片", "中等长度节点"}, Now: "短",
+		}},
+		proxies: map[string]proxyInfo{
+			"短": {Name: "短"}, "一个比较长的节点名字用于撑开卡片": {Name: "一个比较长的节点名字用于撑开卡片"}, "中等长度节点": {Name: "中等长度节点"},
+		},
+	}
+	names := []string{"短", "一个比较长的节点名字用于撑开卡片", "中等长度节点"}
+	tt := ui.NewTester(a.view, 1000, 760)
+	infoOf := func(name string) ui.AccessInfo {
+		info, ok := tt.AccessNamed(name)
+		if !ok {
+			t.Fatalf("node card %q not found", name)
+		}
+		return info
+	}
+	tt.Frame()
+	// 等分宽度有极小浮点差，用 0.01px 容差。
+	equalWidth := func(got, want float32) bool {
+		d := got - want
+		if d < 0 {
+			d = -d
+		}
+		return d < 0.01
+	}
+	// 所有卡片等宽（GridView 单元格等分铺满），与名字长短无关。
+	w0 := infoOf("短").Bounds.W
+	for _, name := range names {
+		if got := infoOf(name).Bounds.W; !equalWidth(got, w0) {
+			t.Errorf("card %q width %.1f != first %.1f; want equal width", name, got, w0)
+		}
+	}
+	// 卡片宽度不小于 CellSize 最小宽度。
+	if w0 < proxyCardFixedWidth {
+		t.Errorf("card width %.1f < CellSize min %.1f", w0, proxyCardFixedWidth)
+	}
+	// 窗口变化：可见卡片仍等宽。GridView 是虚拟化列表，列数变化后
+	// 行高按 rows 估计可能不足，部分卡片不在视图内（AccessNamed 取不到），跳过。
+	for win := 1000; win >= 700; win -= 10 {
+		tt.Resize(float32(win), 760)
+		tt.Frame()
+		first, ok := tt.AccessNamed("短")
+		if !ok || first.Bounds.W == 0 {
+			continue // 被虚拟化回收（AccessInfo 仍在但宽度为 0）
+		}
+		w := first.Bounds.W
+		for _, name := range names {
+			info, ok := tt.AccessNamed(name)
+			if !ok || info.Bounds.W == 0 {
+				continue // 被虚拟化回收（AccessInfo 仍在但宽度为 0）
+			}
+			if got := info.Bounds.W; !equalWidth(got, w) {
+				t.Fatalf("window %d: card %q width %.1f != %.1f; want equal width", win, name, got, w)
+			}
+		}
+	}
+}
+
+// 测速结果写入触发 bumpUI 重建时，GridView 卡片宽度保持稳定。
+func TestProxyCardWidthStableOnSpeedUpdate(t *testing.T) {
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+		groups: []proxyGroup{{
+			Name: "测试组", Type: "select", Proxies: []string{"A", "B", "C"}, Now: "A",
+		}},
+		proxies: map[string]proxyInfo{
+			"A": {Name: "A"}, "B": {Name: "B"}, "C": {Name: "C"},
+		},
+	}
+	tt := ui.NewTester(a.view, 1000, 760)
+	tt.Frame()
+	info, ok := tt.AccessNamed("A")
+	if !ok {
+		t.Fatal("node card not found")
+	}
+	before := info.Bounds.W
+
+	a.nodeSpeeds = map[string]float64{"A": 12.3, "B": 45.6, "C": 78.9}
+	a.bumpUI()
+	tt.Frame()
+	info, ok = tt.AccessNamed("A")
+	if !ok {
+		t.Fatal("node card not found after speed update")
+	}
+	after := info.Bounds.W
+	if after != before {
+		t.Errorf("card width changed on speed update: %.1f -> %.1f; want stable", before, after)
+	}
+}
+
+// GridView 高度必须容纳所有行（含顶部 Padding），否则最后一行被裁、出现滚动条。
+// 用 18 个节点在多种窗口宽度下验证最后一行卡片完整可见。
+func TestProxyGridViewHeightFitsAllRows(t *testing.T) {
+	names := []string{"01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17", "18"}
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+		groups:       []proxyGroup{{Name: "测试组", Type: "select", Proxies: names, Now: "01"}},
+		proxies:      map[string]proxyInfo{},
+	}
+	for _, n := range names {
+		a.proxies[n] = proxyInfo{Name: n}
+	}
+	for _, win := range []float32{900, 1000, 1100, 1200} {
+		tt := ui.NewTester(a.view, win, 760)
+		tt.Frame()
+		// 找到 Y 最大的可见卡片，确认其底部落在窗口内且完整显示。
+		var last ui.AccessInfo
+		found := false
+		for _, n := range names {
+			info, ok := tt.AccessNamed(n)
+			if !ok || info.Bounds.W == 0 || info.Bounds.H == 0 {
+				continue
+			}
+			if !found || info.Bounds.Y > last.Bounds.Y {
+				last, found = info, true
+			}
+		}
+		if !found {
+			t.Fatalf("window %.0f: no visible card", win)
+		}
+		if last.Bounds.Y+last.Bounds.H > 760 {
+			t.Errorf("window %.0f: last row bottom %.1f exceeds window 760", win, last.Bounds.Y+last.Bounds.H)
+		}
+	}
+}
