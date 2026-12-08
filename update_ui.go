@@ -6,7 +6,10 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// beginCheckUpdate 异步检查新版本，避免网络请求卡住 UI 线程。
+// checkUpdateFn 是实际的网络检查入口，抽成变量便于测试替换。
+var checkUpdateFn = checkUpdate
+
+// beginCheckUpdate 手动检查（点版本号或设置页按钮）：会更新状态文案并重建设置页。
 func (a *app) beginCheckUpdate() {
 	if a.updateBusy {
 		return
@@ -17,24 +20,58 @@ func (a *app) beginCheckUpdate() {
 	a.updateProgress = 0
 	a.updateSpeed = ""
 	a.setUpdateStatus("settings.update.checking")
+	a.checkUpdateAsync(false)
+}
 
+// autoCheckUpdate 启动后的静默检查：只更新 updateInfo 和版本红点，
+// 不写状态栏文案、不 bumpUI，避免打断用户当前操作。
+// dev 版本永远视为最旧，本地构建跳过，免得红点一直亮。
+func (a *app) autoCheckUpdate() {
+	if Version == "dev" || a.updateBusy {
+		return
+	}
+	a.updateBusy = true
+	a.checkUpdateAsync(true)
+}
+
+// checkUpdateAsync 执行网络检查。silent 为 true 时只更新数据与红点，
+// 不触碰由 bumpUI 驱动的文案/进度视图。
+func (a *app) checkUpdateAsync(silent bool) {
 	go func() {
-		info, has, err := checkUpdate(Version)
-		updateUI(func() {
-			a.updateBusy = false
-			if err != nil {
-				a.setUpdateStatus("settings.update.failed", err.Error())
-				log.Printf("check update: %v", err)
-				return
-			}
-			if !has {
-				a.setUpdateStatus("settings.update.latest")
-				return
-			}
-			a.updateInfo = info
-			a.setUpdateStatus("settings.update.found", info.Version)
-		})
+		info, has, err := checkUpdateFn(Version)
+		updateUI(func() { a.applyCheckResult(info, has, err, silent) })
 	}()
+}
+
+// applyCheckResult 在主线程应用检查结果。抽成同步函数，便于在无窗口的测试里
+// 直接验证「静默检查只点红点、不 bumpUI」这条契约。
+func (a *app) applyCheckResult(info updateInfo, has bool, err error, silent bool) {
+	a.updateBusy = false
+	if err != nil {
+		if !silent {
+			a.setUpdateStatus("settings.update.failed", err.Error())
+		}
+		log.Printf("check update: %v", err)
+		return
+	}
+	if !has {
+		if !silent {
+			a.setUpdateStatus("settings.update.latest")
+		}
+		a.setUpdateDot(false)
+		return
+	}
+	a.updateInfo = info
+	a.setUpdateDot(true)
+	if silent {
+		// 静默结果也准备好文案字段：用户进设置页就能看到「发现新版本」，
+		// 但这里不 bump——红点会自己唤醒，文案等下次重建时自然带上。
+		a.updateStatusKey = "settings.update.found"
+		a.updateStatusArgs = []any{info.Version}
+		a.updateStatus = trf("settings.update.found", info.Version)
+	} else {
+		a.setUpdateStatus("settings.update.found", info.Version)
+	}
 }
 
 // beginUpdate 异步下载、校验、解压并启动更新器，成功后退出主程序。

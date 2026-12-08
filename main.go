@@ -87,6 +87,7 @@ type app struct {
 	groupSearchSigs map[string]*ui.Signal[string]        // 每个代理组搜索框的持久信号
 	nodeStates      map[string]*ui.Signal[nodeViewState] // 每个节点的显示状态：测速结果只唤醒对应卡片
 	groupItemSigs   map[string]*ui.Signal[[]string]      // 每个分组的节点列表：GridView 按 key 差量更新
+	updateDot       *ui.Signal[bool]                     // 有新版本时点亮状态栏版本号右上角的红点
 	sidebarWidth    float32
 	client          *meowClient
 	proc            *meowProcess
@@ -591,6 +592,24 @@ func (a *app) view() {
 				style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text)))
 			versionBtn.Children(func() {
 				ui.Text(Version).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				// 有新版本时在版本号右上角点亮一个蓝点。绝对定位不占布局；
+				// 背景/边框走函数式样式，跟随 updateDot 信号就地重绘，不重建状态栏。
+				// 描边和背景都跟随 updateDot：熄灭时整点透明，不留白圈。
+				dotColor := func() style.Color {
+					if a.updateDot != nil && a.updateDot.Get() {
+						return style.Palette.Accent
+					}
+					return style.Color{}
+				}
+				ui.Box().Style(style.Position(style.Absolute), style.Top(-3), style.Right(-3),
+					style.Width(9), style.Height(9), style.Radius(999), style.BorderWidth(1.5),
+					style.BorderColor(func() style.Color {
+						if a.updateDot != nil && a.updateDot.Get() {
+							return style.Palette.Background
+						}
+						return style.Color{}
+					}),
+					style.Background(dotColor))
 			}).OnClick(func() {
 				a.router.Push("/settings")
 				a.beginCheckUpdate()
@@ -874,6 +893,11 @@ func main() {
 		// 按启动时的系统代理状态设置标题栏、任务栏和托盘图标（dev 模式同样生效）。
 		a.syncAppIcons()
 		a.refresh()
+		// 启动 1 分钟后静默检查一次新版本：只点亮版本号红点，
+		// 不打断当前页面，用户点版本号再走完整的检查/更新流程。
+		time.AfterFunc(time.Minute, func() {
+			updateUI(func() { a.autoCheckUpdate() })
+		})
 	})
 	// 退出时若系统代理由 MeowGo 开启，自动关闭，避免留下失效的代理设置。
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.closeSystemProxyOnQuit() })

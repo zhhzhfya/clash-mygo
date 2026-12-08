@@ -37,6 +37,18 @@ func (a *app) initSignals() {
 		stats:  ui.NewSignal(uint64(0)),
 		dialog: ui.NewSignal(uint64(0)),
 	}
+	if a.updateDot == nil {
+		a.updateDot = ui.NewSignal(false)
+	}
+}
+
+// setUpdateDot 点亮/熄灭版本号的更新提示点。只唤醒这一个信号，
+// 不重建状态栏或页面（函数式样式会自己跟随信号重绘）。
+func (a *app) setUpdateDot(on bool) {
+	if a.updateDot == nil {
+		a.updateDot = ui.NewSignal(false)
+	}
+	a.updateDot.Set(on)
 }
 
 // bumpStats 只通知每秒轮询数据（连接数/流量）变化，不重建侧栏卡片节点，
