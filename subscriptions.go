@@ -2,16 +2,57 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// isYAMLPath 判断是否是可导入的 YAML 文件（.yaml / .yml，大小写不敏感）。
+func isYAMLPath(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return ext == ".yaml" || ext == ".yml"
+}
+
 func (a *app) subscriptionPage() {
-	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12, 10, 20, 10), s.Gap(10)).Children(func() {
+	// 整页接受拖放：从 Explorer/Finder 拖入 YAML 即导入为本地档案。
+	// dragOver 信号驱动函数式边框，拖入时高亮提示可放置。
+	dragOver := ui.NewSignal(false)
+	page := ui.ScrollView().Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.Padding(12, 10, 20, 10), s.Gap(10),
+		s.BorderWidth(func() float32 {
+			if dragOver.Get() {
+				return 2
+			}
+			return 0
+		}),
+		s.BorderColor(func() s.Color {
+			if dragOver.Get() {
+				return s.Palette.Accent
+			}
+			return s.Color{}
+		}),
+	)
+	page.OnFileDragOver(func(over bool) { dragOver.Set(over) })
+	page.OnFileDrop(func(files []string) {
+		dragOver.Set(false)
+		paths := make([]string, 0, len(files))
+		for _, f := range files {
+			if isYAMLPath(f) {
+				paths = append(paths, f)
+			}
+		}
+		if len(paths) == 0 {
+			a.setStatus("sub.importNoYaml")
+			return
+		}
+		a.importProfileFiles(paths)
+	})
+	page.Children(func() {
 		// MyGo 1.0 视图只构建一次：档案列表/选中态由 ui 信号驱动重建。
 		ui.Dynamic(func() {
 			a.revs.ui.Get()
@@ -20,27 +61,69 @@ func (a *app) subscriptionPage() {
 					a.input(&a.subName).Placeholder(tr("sub.name")).Style(s.Width(150), s.FontSize(12))
 					a.input(&a.subURL).Placeholder(tr("sub.url")).Style(s.Grow(1), s.FontSize(12))
 					a.input(&a.subInterval).Placeholder(tr("sub.interval")).Style(s.Width(130), s.FontSize(12))
-					ui.PrimaryButton(tr("sub.add")).Style(s.FontSize(12)).OnClick(func() {
+					// 添加/导入用同样的普通按钮样式（不用蓝色主按钮），悬停显示小手。
+					ui.Button(tr("sub.add")).Style(s.FontSize(12), s.Cursor(s.CursorPointer)).OnClick(func() {
 						a.addSubscription()
+					})
+					// 导入：选本地 YAML 文件，以文件名（去扩展名）命名档案。
+					// 对话框以主窗口为父窗口，主线程内 await 会持续 pump 事件，不会卡死。
+					ui.Button(tr("sub.import")).Style(s.FontSize(12), s.Cursor(s.CursorPointer)).OnClick(func() {
+						paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+							Parent:   mainWindow(),
+							Title:    tr("sub.import"),
+							Filters:  []mygo.FileFilter{{Name: "YAML", Extensions: []string{"yaml", "yml"}}},
+							Multiple: true,
+						})
+						if err != nil || len(paths) == 0 {
+							return
+						}
+						a.importProfileFiles(paths)
 					})
 				})
 			})
 
-			card(tr("sub.list.title"), func() {
-				// 每张卡片是一份独立配置；本地配置永远排在第一位。
-				ui.Row().Style(s.Wrap(true), s.Gap(10)).Children(func() {
-					a.profileCard(localProfile, profile{Name: localProfile})
-					for _, p := range a.profiles.Profiles {
-						a.profileCard(p.Name, p)
-					}
+			// 标题行右端放「全部刷新」：串行刷新所有远程订阅，避免并发读写档案竞态。
+			// 容器 padding 与代理分组卡片对齐（s.Padding(5, 5, 10, 10)）。
+			cardWithActionPad(tr("sub.list.title"), func() {
+				ui.Button(tr("sub.refreshAll")).Style(s.FontSize(11), s.Cursor(s.CursorPointer)).OnClick(func() {
+					a.refreshAllSubscriptions()
 				})
-			})
+			}, func() {
+				// GridView：档案卡片按 Name 差量复用，单元格等分铺满，虚拟化只建可见行。
+				items := a.profileItems
+				const cellW, cellH, gap = float32(240), float32(85), float32(10)
+				grid := ui.GridView(items, func(p profile) string { return p.Name }, func(p profile, row ui.ListRow) {
+					// GridView 单元格自带 Padding(6)+Radius(6)+居中，清掉默认 padding 让卡片铺满。
+					row.Element().Style(s.Padding(0))
+					a.profileCard(p.Name, p)
+				}).CellSize(cellW, cellH)
+				size := grid.Size()
+				// GridView 默认 Padding(8)（上下各 8），若不覆盖，MyGo 的 v.h 会
+				// 把上下 padding 从高度里减掉，导致最后一行被裁、冒出滚动条。
+				// 这里清成 0，让下面的高度函数返回值就是实际内容高度。
+				grid.Style(s.Width(s.Fill), s.Gap(gap), s.Padding(0), s.Height(func() float32 {
+					w := size.Get().Width
+					cols := 1
+					if w > 0 {
+						if c := int((w + gap) / (cellW + gap)); c > 1 {
+							cols = c
+						}
+					}
+					count := len(items.Get())
+					rows := (count + cols - 1) / cols
+					if rows < 1 {
+						rows = 1
+					}
+					return float32(rows)*(cellH+gap) - gap
+				}))
+			}, s.Padding(5, 5, 10, 10))
 		})
 	})
 }
 
 // profileCard 画一份配置档案：点击卡片切换并重启 meow；远程档案可刷新/删除。
 func (a *app) profileCard(name string, p profile) {
+	theme := ui.Current().Theme()
 	active := a.profiles.Active == name || (a.profiles.Active == "" && name == localProfile)
 
 	// 和节点卡同款：白容器里用浅灰底区分，不画边框；选中浅蓝底 + 蓝字。
@@ -86,8 +169,9 @@ func (a *app) profileCard(name string, p profile) {
 		innerHoverBg = s.Palette.Accent.Alpha(0.35)
 	}
 
+	// padding 与代理节点卡片保持一致（s.Padding(6, 8)），视觉间距统一。
 	btn := ui.ButtonBase().Label(trf("sub.card.label", profileDisplayName(name))).
-		Style(s.Width(240), s.Height(100), s.Padding(12, 12), s.Radius(10), s.Cursor(s.CursorPointer),
+		Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(6, 8), s.Radius(10), s.Cursor(s.CursorPointer),
 			s.Background(cardBg))
 	btn.OnHover(func(in bool) { hover.Set(in) })
 
@@ -103,21 +187,25 @@ func (a *app) profileCard(name string, p profile) {
 				}
 			})
 
-			// 远程/本地 + 更新时间
+			// 远程/快照/本地 + 更新时间
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				tag := tr("sub.local")
 				if p.URL != "" {
 					tag = tr("sub.remote")
+				} else if name != localProfile {
+					tag = tr("sub.snapshot")
 				}
 				ui.Text(tag).Style(s.FontSize(11), s.TextColor(tagFg), s.Background(tagBackground), s.Radius(4), s.Padding(0, 4))
-				ui.Text(formatRelative(p.LastUpdated)).Style(s.FontSize(11), s.TextColor(muted))
+				// 更新时间按新旧渐变着色：刚更新绿、越久越红、中间黄过渡。
+				ui.Text(formatRelative(p.LastUpdated)).Style(s.FontSize(11), s.TextColor(freshnessColor(theme, p.LastUpdated)))
 			})
 
 			// 统计 + 操作按钮
 			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Text(trf("sub.counts", p.ProxyCount, p.GroupCount, p.RuleCount)).Style(s.FontSize(11), s.TextColor(muted))
 				ui.Box().Style(s.Grow(1), s.Height(1))
-				if p.URL != "" {
+				// 快照（URL 为空但非 local）也能删除，否则存了就清不掉；真正的本地配置不可删。
+				if p.URL != "" || name != localProfile {
 					smallBtn := func(label string, fn func()) {
 						b := ui.ButtonBase().Label(label).Style(s.Cursor(s.CursorPointer), s.Padding(2, 6), s.Radius(4),
 							s.Background(s.Color{}), s.Hover(s.Background(innerHoverBg)))
@@ -128,7 +216,9 @@ func (a *app) profileCard(name string, p profile) {
 							fn()
 						})
 					}
-					smallBtn(tr("sub.refresh"), func() { a.refreshSubscription(p.Name) })
+					if p.URL != "" {
+						smallBtn(tr("sub.refresh"), func() { a.refreshSubscription(p.Name) })
+					}
 					smallBtn(tr("sub.delete"), func() { a.deleteSubscription(p.Name) })
 				}
 			})
@@ -154,6 +244,54 @@ func formatRelative(sec int64) string {
 	default:
 		return trf("sub.daysAgo", int(d.Hours()/24))
 	}
+}
+
+// 更新时间文字的渐变色标：越新越绿，越久越红，中间黄过渡。
+// 每档给浅色/深色主题各一个具体 RGB（浅色底用深色字、深色底用亮色字，保证可读）。
+var (
+	freshGreen  = s.LightDark(s.RGB(22, 163, 74), s.RGB(74, 222, 128))
+	freshYellow = s.LightDark(s.RGB(217, 119, 6), s.RGB(251, 191, 36))
+	freshRed    = s.LightDark(s.RGB(220, 38, 38), s.RGB(248, 113, 113))
+
+	// 渐变区间：12 小时内绿→黄，12~72 小时黄→红，超过 72 小时保持红。
+	freshToYellow = 12 * time.Hour
+	freshToRed    = 72 * time.Hour
+)
+
+// freshnessStale 返回档案的新旧程度：0=刚更新，1=很旧，sec<=0 返回 -1 表示无效。
+// 从绿到黄的插值发生在 stale 0→0.5，黄到红在 0.5→1。
+func freshnessStale(sec int64) float32 {
+	if sec <= 0 {
+		return -1
+	}
+	d := time.Since(time.Unix(sec, 0))
+	if d < 0 {
+		d = 0 // 系统时间回拨时按「刚刚」处理
+	}
+	if d <= freshToYellow {
+		return float32(d) / float32(freshToYellow) * 0.5
+	}
+	if d <= freshToRed {
+		return 0.5 + float32(d-freshToYellow)/float32(freshToRed-freshToYellow)*0.5
+	}
+	return 1
+}
+
+// freshnessColor 按更新时间返回绿→黄→红的渐变文字色。
+// 先把 LightDark 色标按当前主题 Resolve 成具体 RGB 再 Mix——
+// Palette token 直接 Mix 会被当黑色处理，Resolve 后插值才能正确跟随明暗主题。
+func freshnessColor(theme *ui.Theme, sec int64) s.Color {
+	stale := freshnessStale(sec)
+	if stale < 0 {
+		return theme.Resolve(s.Palette.TextMuted)
+	}
+	green := theme.Resolve(freshGreen)
+	yellow := theme.Resolve(freshYellow)
+	red := theme.Resolve(freshRed)
+	if stale <= 0.5 {
+		return green.Mix(yellow, stale*2)
+	}
+	return yellow.Mix(red, (stale-0.5)*2)
 }
 
 // addSubscription 下载订阅内容并保存为独立档案，不会合并进本地配置。

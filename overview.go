@@ -8,10 +8,29 @@ import (
 )
 
 func card(title string, body func()) {
+	cardWithAction(title, nil, body)
+}
+
+// cardWithAction 在卡片标题行右端放一个可选操作区（如「全部刷新」按钮）。
+// action 为 nil 时退化为普通 card，标题独占一行。
+func cardWithAction(title string, action func(), body func()) {
+	cardWithActionPad(title, action, body, s.Padding(10, 16, 16, 16))
+}
+
+// cardWithActionPad 是卡片的通用实现，padding 由调用方指定。
+// 用于需要和其它卡片（如代理分组卡片）对齐内边距的场景。
+func cardWithActionPad(title string, action func(), body func(), pad s.Attr) {
 	c := ui.Current()
 	t := c.Theme()
-	ui.Column().Style(s.Gap(12), s.Padding(10, 16, 16, 16), s.Background(cardBackground()), s.Radius(t.Radius+4)).Children(func() {
-		ui.Text(title).Style(s.TextColor(s.Palette.Accent))
+	ui.Column().Style(s.Gap(12), pad, s.Background(cardBackground()), s.Radius(t.Radius+4)).Children(func() {
+		if action == nil {
+			ui.Text(title).Style(s.TextColor(s.Palette.Accent))
+		} else {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(title).Style(s.TextColor(s.Palette.Accent), s.Grow(1))
+				action()
+			})
+		}
 		body()
 	})
 }

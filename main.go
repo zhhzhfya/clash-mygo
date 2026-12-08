@@ -70,6 +70,8 @@ var (
 	iconKernel = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>`)
 	// 内核页「应用」圆形按钮的对勾图标。
 	iconCheck = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg>`)
+	// 标题栏「另存快照」圆形按钮的保存图标（软盘）。
+	iconSave = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>`)
 	// 状态栏内存占用前的内存条图标。
 	iconMemory = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="10" rx="1"/><path d="M6 11v2M10 11v2M14 11v2M18 11v2"/></svg>`)
 
@@ -88,6 +90,7 @@ type app struct {
 	nodeStates      map[string]*ui.Signal[nodeViewState] // 每个节点的显示状态：测速结果只唤醒对应卡片
 	groupItemSigs   map[string]*ui.Signal[[]string]      // 每个分组的节点列表：GridView 按 key 差量更新
 	updateDot       *ui.Signal[bool]                     // 有新版本时点亮状态栏版本号右上角的红点
+	profileItems    *ui.Signal[[]profile]                // 订阅列表档案数据源：GridView 按 Name 差量复用卡片
 	sidebarWidth    float32
 	client          *meowClient
 	proc            *meowProcess
@@ -660,11 +663,23 @@ func (a *app) titleBar() {
 
 		ui.Box().Style(style.Grow(1), style.Height(40))
 
+		// 圆形工具按钮（浅灰圆底 + 深色图标），悬停加深。
+		roundBtn := func(label string, icon *ui.SVG, fn func()) {
+			b := ui.ButtonBase().Label(label).Style(style.Width(28), style.Height(28), style.Align(style.Center),
+				style.Justify(style.Center), style.Radius(999), style.Cursor(style.CursorPointer),
+				style.Background(style.Palette.SurfaceHover),
+				style.Hover(style.Background(style.Palette.SurfacePressed)))
+			b.Children(func() {
+				ui.Icon(icon).Style(style.FontSize(13), style.TextColor(style.Palette.Text))
+			}).OnClick(fn)
+		}
+
 		// 排序控件只在代理页显示。路由会变化，用 router 的 Path 作为信号驱动 ui.Show。
 		onProxy := func() bool { return a.router.Path() == "/proxy" }
 		ui.Show(onProxy, func() {
-			// “Switch + 超时”：开关默认开＝显示超时节点，关掉则隐藏。
+			// “保存 + Switch + 超时”：保存按钮把当前配置剔超时节点后另存为本地快照。
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				roundBtn(tr("win.saveSnapshot"), iconSave, func() { a.saveSnapshot() })
 				showSig := a.showTimeoutSignal()
 				ui.Switch(showSig, tr("win.timeoutFilter")).Style(style.FontSize(12),
 					style.TextColor(style.Palette.TextMuted), style.Cursor(style.CursorPointer)).
@@ -693,16 +708,6 @@ func (a *app) titleBar() {
 			ui.Box().Style(style.Width(10))
 		})
 
-		// 圆形工具按钮（浅灰圆底 + 深色图标），悬停加深。
-		roundBtn := func(label string, icon *ui.SVG, fn func()) {
-			b := ui.ButtonBase().Label(label).Style(style.Width(28), style.Height(28), style.Align(style.Center),
-				style.Justify(style.Center), style.Radius(999), style.Cursor(style.CursorPointer),
-				style.Background(style.Palette.SurfaceHover),
-				style.Hover(style.Background(style.Palette.SurfacePressed)))
-			b.Children(func() {
-				ui.Icon(icon).Style(style.FontSize(13), style.TextColor(style.Palette.Text))
-			}).OnClick(fn)
-		}
 		// 前两个圆形按钮只在代理页显示：一键测延迟、测全部节点下载速度。
 		ui.Show(onProxy, func() {
 			roundBtn(tr("win.testAll"), iconRefresh, func() { a.testAllProxies() })

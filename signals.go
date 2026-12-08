@@ -40,6 +40,35 @@ func (a *app) initSignals() {
 	if a.updateDot == nil {
 		a.updateDot = ui.NewSignal(false)
 	}
+	if a.profileItems == nil {
+		a.profileItems = ui.NewSignalFunc([]profile{}, sameProfiles)
+		a.syncProfileItems()
+	}
+}
+
+// sameProfiles 判断两份档案列表是否一致，供 GridView 信号做差量比较。
+// 档案数量少，逐个比关键字段即可。
+func sameProfiles(a, b []profile) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// syncProfileItems 从 a.profiles 重建订阅列表数据源：本地配置永远排第一。
+func (a *app) syncProfileItems() {
+	if a.profileItems == nil {
+		return
+	}
+	items := make([]profile, 0, len(a.profiles.Profiles)+1)
+	items = append(items, profile{Name: localProfile})
+	items = append(items, a.profiles.Profiles...)
+	a.profileItems.Set(items)
 }
 
 // setUpdateDot 点亮/熄灭版本号的更新提示点。只唤醒这一个信号，
@@ -162,6 +191,7 @@ func (a *app) syncSignals() {
 	for name, s := range a.groupSearchSigs {
 		s.Set(a.groupSearch[name])
 	}
+	a.syncProfileItems()
 	a.syncMode()
 }
 
