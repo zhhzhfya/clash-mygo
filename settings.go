@@ -9,17 +9,23 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// quitApp 是可替换的退出入口，让 UI 测试能验证退出按钮在一次点击里生效。
+var quitApp = func() { mygo.App.Quit() }
+
 // settingsPage 设置页：主题、语言、开机自启，样式为圆角卡片、项间分隔线。
 func (a *app) settingsPage() {
 	c := ui.Current()
 	t := c.Theme()
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12, 10, 20, 10), s.Gap(10)).Children(func() {
-		// MyGo 1.0 视图只构建一次：切换语言后整页文案靠 ui 信号重建。
-		ui.Dynamic(func() {
-			a.revs.ui.Get()
-			ui.Column().Style(s.Background(cardBackground()), s.Radius(t.Radius+4)).Children(func() {
-				// 三项统一行高：固定 40px + 垂直居中，行间用顶边 1px（主题灰线）分割。
-				const rowHeight = 40
+		// 卡片本身只建一次：把会变化的行放进里面一个小 Dynamic，
+		// 退出行留在 Dynamic 外。MyGo 的按钮在松开指针时才触发点击，
+		// 如果 bumpUI 恰好在按下和松开之间重建整张卡片，按钮会被换掉，
+		// 那一次点击就丢了（表现为“要点第二次”）。
+		ui.Column().Style(s.Background(cardBackground()), s.Radius(t.Radius+4)).Children(func() {
+			// 统一行高：固定 40px + 垂直居中，行间用顶边 1px（主题灰线）分割。
+			const rowHeight = 40
+			ui.Dynamic(func() {
+				a.revs.ui.Get()
 				// 主题：浅色 / 深色 / 跟随系统
 				ui.Row().Style(s.Height(rowHeight), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
 					ui.Text(tr("settings.theme")).Style(s.Grow(1), s.FontSize(13))
@@ -102,12 +108,13 @@ func (a *app) settingsPage() {
 					ui.Text(tr("settings.version")).Style(s.Grow(1), s.FontSize(13))
 					ui.Text(Version).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(13))
 				})
-				// 退出应用：走 App.Quit，退出时的清理（系统代理、托盘）由 OnWillQuit 处理。
-				ui.Row().Style(s.Height(rowHeight), s.BorderColor(s.Palette.Border), s.Padding(0, 16), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0)).Children(func() {
-					ui.Text(tr("settings.quit")).Style(s.Grow(1), s.FontSize(13))
-					ui.Button(tr("settings.quit.button")).Style(s.FontSize(13)).OnClick(func() {
-						mygo.App.Quit()
-					})
+			})
+			// 退出应用：走 App.Quit，退出时的清理（系统代理、托盘）由 OnWillQuit 处理。
+			// 这一行不随 revs.ui 重建，避免更新检查/下载进度刷新时吞掉点击。
+			ui.Row().Style(s.Height(rowHeight), s.BorderColor(s.Palette.Border), s.Padding(0, 16), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.Text(func() string { a.revs.ui.Get(); return tr("settings.quit") }).Style(s.Grow(1), s.FontSize(13))
+				ui.Button(func() string { a.revs.ui.Get(); return tr("settings.quit.button") }).Style(s.FontSize(13)).OnClick(func() {
+					quitApp()
 				})
 			})
 		})
