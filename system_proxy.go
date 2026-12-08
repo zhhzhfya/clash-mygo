@@ -1,17 +1,12 @@
 package main
 
 import (
-	"encoding/binary"
 	"fmt"
 	"log"
-
-	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
 )
 
-const systemProxyKey = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
-
-// writeSystemProxy 是可替换的注册表写入入口，便于测试不碰真实系统设置。
+// writeSystemProxy 是可替换的系统代理写入入口，便于测试不碰真实系统设置。
+// 各平台文件把它初始化为该平台的实现。
 var writeSystemProxy = setSystemProxy
 
 // systemProxyAddress 用 meow 的 HTTP 代理端口作为系统代理地址。
@@ -22,52 +17,8 @@ func systemProxyAddress(port int) string {
 	return fmt.Sprintf("127.0.0.1:%d", port)
 }
 
-// loadSystemProxy 读取当前用户的系统代理开关状态。
-func loadSystemProxy() bool {
-	k, err := registry.OpenKey(registry.CURRENT_USER, systemProxyKey, registry.QUERY_VALUE)
-	if err != nil {
-		return false
-	}
-	defer k.Close()
-	var buf [4]byte
-	typ, n, err := k.GetValue("ProxyEnable", buf[:])
-	return err == nil && typ == registry.DWORD && n >= 4 && binary.LittleEndian.Uint32(buf[:4]) == 1
-}
-
-// setSystemProxy 写入当前用户的系统代理设置。
-func setSystemProxy(enable bool, port int) error {
-	k, err := registry.OpenKey(registry.CURRENT_USER, systemProxyKey, registry.SET_VALUE)
-	if err != nil {
-		return err
-	}
-	defer k.Close()
-	if enable {
-		if err := k.SetStringValue("ProxyServer", systemProxyAddress(port)); err != nil {
-			return err
-		}
-		if err := k.SetDWordValue("ProxyEnable", 1); err != nil {
-			return err
-		}
-	} else {
-		if err := k.SetDWordValue("ProxyEnable", 0); err != nil {
-			return err
-		}
-	}
-	// 通知 WinINET / 系统设置立即刷新，不必注销重登。
-	refreshWinINet()
-	return nil
-}
-
-func refreshWinINet() {
-	wininet := windows.NewLazySystemDLL("wininet.dll")
-	proc := wininet.NewProc("InternetSetOptionW")
-	// INTERNET_OPTION_SETTINGS_CHANGED = 39, INTERNET_OPTION_REFRESH = 37
-	_, _, _ = proc.Call(0, 39, 0, 0)
-	_, _, _ = proc.Call(0, 37, 0, 0)
-}
-
 // syncSystemProxyPort 在内核 HTTP 端口变化时同步系统代理地址。
-// 只在系统代理当前开启、且端口确实变化时重写注册表，避免误开用户已关闭的代理。
+// 只在系统代理当前开启、且端口确实变化时重写，避免误开用户已关闭的代理。
 func (a *app) syncSystemProxyPort(oldPort, newPort int) error {
 	if !a.systemProxy || oldPort == newPort || newPort <= 0 {
 		return nil

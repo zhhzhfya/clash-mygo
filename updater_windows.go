@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/url"
+	"os/exec"
 	"syscall"
 	"unsafe"
 
@@ -36,6 +37,11 @@ func notifyShellIconRefresh(exe string) {
 
 // 更新器进程隐藏窗口，和 meow 内核启动方式一致。
 var syscallSysProcAttr = syscall.SysProcAttr{HideWindow: true}
+
+// hideConsoleWindow 隐藏子进程控制台窗口（Windows 专用）。
+func hideConsoleWindow(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+}
 
 // systemProxyURL 读取 Windows 系统代理（Clash 等客户端设置的 "系统代理" 开关）。
 // Go 的 http.ProxyFromEnvironment 只读 HTTPS_PROXY 环境变量，不读注册表，
