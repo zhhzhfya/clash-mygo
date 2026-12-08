@@ -82,9 +82,11 @@ type app struct {
 	tray            *mygo.Tray // 系统托盘，按系统代理状态切换图标
 	sig             appSignals
 	revs            appRevs
-	modeSig         *ui.Signal[int]               // 侧栏模式分段控件信号，持久不重建
-	showTimeoutSig  *ui.Signal[bool]              // 标题栏“超时”开关信号（与 hideTimeout 反义）
-	groupSearchSigs map[string]*ui.Signal[string] // 每个代理组搜索框的持久信号
+	modeSig         *ui.Signal[int]                      // 侧栏模式分段控件信号，持久不重建
+	showTimeoutSig  *ui.Signal[bool]                     // 标题栏“超时”开关信号（与 hideTimeout 反义）
+	groupSearchSigs map[string]*ui.Signal[string]        // 每个代理组搜索框的持久信号
+	nodeStates      map[string]*ui.Signal[nodeViewState] // 每个节点的显示状态：测速结果只唤醒对应卡片
+	groupItemSigs   map[string]*ui.Signal[[]string]      // 每个分组的节点列表：GridView 按 key 差量更新
 	sidebarWidth    float32
 	client          *meowClient
 	proc            *meowProcess
@@ -369,6 +371,10 @@ func (a *app) refresh(keepStatus ...bool) {
 				// 否则紧接着的“已连接 <地址>”会盖掉用户刚做的操作提示。
 				a.setStatus("status.connected", meowBaseURL)
 			}
+			// 卡片状态与分组列表都改用细粒度信号，全量刷新后必须同步它们，
+			// 否则缓存的信号还停留在上一份数据上。
+			a.syncAllNodeStates()
+			a.refreshAllGroupItems()
 			a.bumpAll()
 		})
 	}()
@@ -645,7 +651,8 @@ func (a *app) titleBar() {
 					style.TextColor(style.Palette.TextMuted), style.Cursor(style.CursorPointer)).
 					OnChange(func() {
 						a.hideTimeout = !showSig.Peek()
-						a.bumpUI() // 同步信号并重建代理页；源字段已写回，不会被弹回
+						// 只改各组的列表信号，卡片和输入框都不重建。
+						a.refreshAllGroupItems()
 					})
 			})
 			// “超时”和“排序”之间的细竖线分隔符。
@@ -658,9 +665,10 @@ func (a *app) titleBar() {
 			sortSig := a.I(&a.proxySort)
 			sortParts := segmentedWithPointer(sortSig, func() {
 				// SegmentedBase 只更新自己的 Signal；排序逻辑读的是字段。
-				// 必须在这里写回，否则 bumpUI 的 syncSignals 会把信号改回旧值。
+				// 必须在这里写回，否则 syncSignals 会把信号改回旧值。
 				a.proxySort = sortSig.Peek()
-				a.bumpUI()
+				// 只重排各组的列表，GridView 按 key 移动卡片，不重建页面。
+				a.refreshAllGroupItems()
 			}, false, tr("proxy.sort.name"), tr("proxy.sort.delay"), tr("proxy.sort.download"))
 			sortParts.Group.Style(style.FontSize(12)).Label(tr("win.sortBy"))
 			ui.Box().Style(style.Width(10))

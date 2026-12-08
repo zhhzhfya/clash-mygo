@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 
 	s "github.com/egoist/mygo/style"
@@ -83,49 +82,105 @@ func proxyCardColors(selected bool) (bg, fg, muted, chipBg, chipHoverBg, cardHov
 	return
 }
 
+// speedTagText 返回下载速度标签文字。空串表示还没测过，此时按钮 padding 收零，
+// 不占宽度；结构仍是固定的一个按钮，状态变化只重绘文字不动元素树。
+func speedTagText(v nodeViewState) string {
+	switch {
+	case v.testingSpeed:
+		return tr("proxy.speedTesting")
+	case v.queuedSpeed:
+		return tr("proxy.speedQueuedTag")
+	case v.failedSpeed:
+		return tr("proxy.speedFailTag")
+	case v.hasSpeed:
+		return formatSpeed(v.speed)
+	}
+	return ""
+}
+
+// speedTagColor 返回下载速度标签颜色。
+func speedTagColor(v nodeViewState, muted s.Color) s.Color {
+	switch {
+	case v.failedSpeed:
+		return s.Palette.Danger
+	case v.hasSpeed:
+		if v.speed >= 1024*1024 {
+			return s.Palette.Success
+		}
+		return s.Palette.Warning
+	}
+	return muted
+}
+
+// delayTagText 返回延迟标签文字。
+func delayTagText(v nodeViewState) string {
+	switch {
+	case v.testingDelay:
+		return tr("proxy.testing")
+	case v.failedDelay:
+		return tr("proxy.timeout")
+	case v.delay > 0:
+		return fmt.Sprint(v.delay)
+	}
+	return tr("proxy.test")
+}
+
+// delayTagColor 返回延迟标签颜色。
+func delayTagColor(v nodeViewState) s.Color {
+	switch {
+	case v.failedDelay:
+		return s.Palette.Danger
+	case v.delay > 0:
+		if v.delay >= 500 {
+			return s.Palette.Warning
+		}
+		return s.Palette.Success
+	}
+	return s.Palette.Accent
+}
+
 // proxyCardContent 画节点卡片的内部内容：第一行节点名 + 下载速度，
 // 第二行类型 + udp + 延迟/测试。Wrap 卡片和 GridView 单元格共用。
+//
+// 测速结果通过节点信号驱动：两个小标签都是固定结构，文字/颜色/padding 用
+// 函数式属性跟随信号，卡片本身不重建。OnClick 里读信号判断能否重复入队。
 func (a *app) proxyCardContent(group proxyGroup, name string, selected bool, fg, muted, chipBg, chipHoverBg s.Color) {
-	info := a.proxies[name] // 不在 map 里的节点用零值，仍显示名字
+	info := a.proxies[name] // 类型/udp 是静态配置，切配置时整页重建即可
+	state := a.nodeState(name)
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 		// 第一行：节点名 + 右上角下载速度。速度标签本身是按钮，点击可重新测该节点。
 		ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
 			ui.Text(name).Style(s.SingleLine(true), s.TextColor(fg), s.Grow(1))
-			// 和右下角延迟按钮同一套交互：hover 浅灰底、小手光标；排队/测速中
-			// 只允许消费点击（不冒泡到卡片选中节点），不重复入队。
-			speedBtn := func(text string, color s.Color, clickable bool) {
-				attrs := []s.Attr{s.Padding(2, 6), s.Radius(4), s.Background(s.Color{})}
-				if clickable {
-					attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(chipHoverBg)))
-				}
-				b := ui.ButtonBase().Label(trf("proxy.speedRetest", name)).Style(attrs...)
-				b.Children(func() {
-					ui.Text(text).Style(s.FontSize(13), s.TextColor(color), s.SingleLine(true))
-				}).OnClick(func() {
-					if clickable {
-						a.retestNodeDownloadSpeed(name)
+			speedBtn := ui.ButtonBase().Label(trf("proxy.speedRetest", name)).Style(
+				s.Radius(4), s.Background(s.Color{}), s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(chipHoverBg)),
+				s.PaddingX(func() float32 {
+					if speedTagText(state.Get()) == "" {
+						return 0
 					}
-				})
-			}
-			switch {
-			case a.testingSpeeds[name]:
-				speedBtn(tr("proxy.speedTesting"), muted, false)
-			case a.queuedSpeeds[name]:
-				speedBtn(tr("proxy.speedQueuedTag"), muted, false)
-			case a.failedSpeeds[name]:
-				speedBtn(tr("proxy.speedFailTag"), s.Palette.Danger, true)
-			default:
-				if bps, ok := a.nodeSpeeds[name]; ok {
-					color := s.Palette.Warning
-					if bps >= 1024*1024 {
-						color = s.Palette.Success
+					return 6
+				}),
+				s.PaddingY(func() float32 {
+					if speedTagText(state.Get()) == "" {
+						return 0
 					}
-					speedBtn(formatSpeed(bps), color, true)
+					return 2
+				}),
+			)
+			speedBtn.Children(func() {
+				ui.Text(func() string { return speedTagText(state.Get()) }).Style(
+					s.FontSize(13), s.TextColor(func() s.Color { return speedTagColor(state.Get(), muted) }),
+					s.SingleLine(true))
+			}).OnClick(func() {
+				// 排队/测速中只允许消费点击，不冒泡到卡片选中节点，也不重复入队。
+				v := state.Get()
+				if v.testingSpeed || v.queuedSpeed {
+					return
 				}
-			}
+				a.retestNodeDownloadSpeed(name)
+			})
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-			// 节点信息随 proxyGroupCard 的 ui.Dynamic 一起重建。
 			if info.Type != "" {
 				ui.Text(info.Type).Style(s.FontSize(11), s.TextColor(muted))
 			}
@@ -139,36 +194,14 @@ func (a *app) proxyCardContent(group proxyGroup, name string, selected bool, fg,
 			}
 			ui.Box().Style(s.Grow(1), s.Height(1))
 			// 右下角小按钮：小手光标、hover 显示浅灰背景框、点击（重新）测速。
-			// 没测过显示“测试”，测过显示延迟数字（绿色快 / 橙色慢），两者行为一致。
-			delayBtn := func(text string, color s.Color) {
-				b := ui.ButtonBase().Label(text).Style(s.Cursor(s.CursorPointer), s.Padding(2, 6), s.Radius(4),
-					s.Background(s.Color{}), s.Hover(s.Background(chipHoverBg)))
-				b.Children(func() {
-					ui.Text(text).Style(s.FontSize(13), s.TextColor(color))
-				}).OnClick(func() {
-					a.testProxy(name)
-				})
-			}
-			switch {
-			case a.testingProxies[name]:
-				// 用和 delayBtn 相同的 padding 占位，避免测速中卡片变矮（纯 Text 少了上下各 2px）。
-				// 放在最前：重测时即使还有旧 delay 也先显示"测试中"。
-				ui.ButtonBase().Label(tr("proxy.testing")).Style(s.Padding(2, 6)).Children(func() {
-					ui.Text(tr("proxy.testing")).Style(s.FontSize(13), s.TextColor(muted))
-				})
-			case info.Delay > 0:
-				// 浅蓝底上保留绿(快)/橙(慢)语义色，比染成蓝/白更易读。
-				delayColor := s.Palette.Success
-				if info.Delay >= 500 {
-					delayColor = s.Palette.Warning
-				}
-				delayBtn(fmt.Sprint(info.Delay), delayColor)
-			case a.failedProxies[name]:
-				// 测速失败（超时/不可达）显式标红，和"从未测过"区分开。
-				delayBtn(tr("proxy.timeout"), s.Palette.Danger)
-			default:
-				delayBtn(tr("proxy.test"), s.Palette.Accent)
-			}
+			// 结构固定，padding 恒定，测速中也不会让卡片变矮。
+			delayBtn := ui.ButtonBase().Label(func() string { return delayTagText(state.Get()) }).Style(
+				s.Cursor(s.CursorPointer), s.Padding(2, 6), s.Radius(4),
+				s.Background(s.Color{}), s.Hover(s.Background(chipHoverBg)))
+			delayBtn.Children(func() {
+				ui.Text(func() string { return delayTagText(state.Get()) }).Style(
+					s.FontSize(13), s.TextColor(func() s.Color { return delayTagColor(state.Get()) }))
+			}).OnClick(func() { a.testProxy(name) })
 		})
 	})
 }
@@ -386,8 +419,8 @@ func (a *app) proxyGroupCardContent(group proxyGroup, t *ui.Theme) {
 						s.Padding(0, 4), s.Height(30), s.Grow(1), s.BorderWidth(0, 0, 0, 0)).FocusRingColor(s.Color{}).
 					OnChange(func() {
 						a.groupSearch[group.Name] = keySig.Peek()
-						// 只过滤节点列表；bumpUI 会连输入框一起重建，焦点会丢。
-						a.bumpSearch()
+						// 只过滤这一组的节点列表；输入框不重建，焦点保住。
+						a.refreshGroupItems(group)
 					})
 				smallIconButton(t, tr("proxy.group.search"), iconSearch, func() {
 					a.groupSearchOpen[group.Name] = false
@@ -421,78 +454,51 @@ func (a *app) proxyGroupCardContent(group proxyGroup, t *ui.Theme) {
 	if collapsed {
 		return
 	}
-	// 搜索词只驱动这一层：外层 revs.ui 不 bump，输入框节点不会被销毁，
-	// 用户才能连续输入。折叠/排序/测速结果仍由外层重建。
-	ui.Dynamic(func() {
-		a.revs.search.Get()
-		names := sortedProxyNames(group.Proxies, a.proxies, a.nodeSpeeds, a.proxySort)
-		// 标题栏“超时”开关关掉时隐藏延迟测速失败的节点；默认显示。
-		if a.hideTimeout {
-			visible := make([]string, 0, len(names))
-			for _, name := range names {
-				if a.failedProxies[name] {
-					continue
-				}
-				visible = append(visible, name)
-			}
-			names = visible
+	// 节点列表是信号数据源：排序、搜索、隐藏超时、测速结果只改这个列表，
+	// GridView 按 key 差量移动单元格，单元格里的卡片闭包不会被销毁重建。
+	items := a.groupItems(group)
+	// GridView 实验版：单元格等分铺满，列数按 CellSize 最小宽度和容器宽度算。
+	// 高度必须按「实际列数」算，不能写死估计列数——否则列数变化时行数估多，
+	// 分组卡片底部会多出一大片留白。用 grid.Size().Width 响应式重算。
+	gridCellH := float32(58)
+	const gridTopPad = float32(10) // GridView 顶部留白，需计入元素高度
+	grid := ui.GridView(items, func(name string) string { return name }, func(name string, row ui.ListRow) {
+		// GridView 单元格自带 Padding(6) + Radius(6) + 居中，会和 Gap 叠加把卡片间隙
+		// 撑大（实测 6+6+10=22 DIP）。清掉默认 padding 并让卡片铺满单元格，
+		// 间隙就只剩 GridView 的 Gap。
+		row.Element().Style(s.Padding(0))
+		selectable := group.Type == "select"
+		selected := selectable && name == group.Now
+		bg, fg, muted, chipBg, chipHoverBg, cardHoverBg := proxyCardColors(selected)
+		card := ui.ButtonBase().Label(name).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(6, 8), s.Radius(10), s.Cursor(s.CursorPointer),
+			s.Background(bg), s.Hover(s.Background(cardHoverBg)))
+		card.Children(func() {
+			a.proxyCardContent(group, name, selected, fg, muted, chipBg, chipHoverBg)
+		})
+		if selectable {
+			card.OnClick(func() { a.selectProxy(group.Name, name) })
 		}
-		if q := strings.TrimSpace(a.groupSearch[group.Name]); q != "" {
-			q = strings.ToLower(q)
-			filtered := make([]string, 0, len(names))
-			for _, name := range names {
-				if strings.Contains(strings.ToLower(name), q) {
-					filtered = append(filtered, name)
-				}
+	}).CellSize(proxyCardFixedWidth, gridCellH)
+	size := grid.Size()
+	grid.Style(s.Width(s.Fill), s.Gap(proxyCardGap), s.Padding(gridTopPad, 0, 0, 0), s.Height(func() float32 {
+		// GridView 的列数和 v.sized 一致：cols = floor((w+gap)/(minW+gap))。
+		// 宽度首帧为 0 时按 1 列兜底，布局后会自动重算。
+		w := size.Get().Width
+		cols := 1
+		if w > 0 {
+			if c := int((w + proxyCardGap) / (proxyCardFixedWidth + proxyCardGap)); c > 1 {
+				cols = c
 			}
-			names = filtered
 		}
-		if len(names) == 0 {
-			ui.Text(tr("proxy.group.noMatch")).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
-			return
+		count := len(items.Get())
+		rows := (count + cols - 1) / cols
+		if rows < 1 {
+			rows = 1
 		}
-		// GridView 实验版：单元格等分铺满，列数按 CellSize 最小宽度和容器宽度算。
-		// 高度必须按「实际列数」算，不能写死估计列数——否则列数变化时行数估多，
-		// 分组卡片底部会多出一大片留白。用 grid.Size().Width 响应式重算。
-		gridCellH := float32(58)
-		const gridTopPad = float32(10) // GridView 顶部留白，需计入元素高度
-		grid := ui.GridView(names, func(name string) string { return name }, func(name string, row ui.ListRow) {
-			// GridView 单元格自带 Padding(6) + Radius(6) + 居中，会和 Gap 叠加把卡片间隙
-			// 撑大（实测 6+6+10=22 DIP）。清掉默认 padding 并让卡片铺满单元格，
-			// 间隙就只剩 GridView 的 Gap。
-			row.Element().Style(s.Padding(0))
-			selectable := group.Type == "select"
-			selected := selectable && name == group.Now
-			bg, fg, muted, chipBg, chipHoverBg, cardHoverBg := proxyCardColors(selected)
-			card := ui.ButtonBase().Label(name).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(6, 8), s.Radius(10), s.Cursor(s.CursorPointer),
-				s.Background(bg), s.Hover(s.Background(cardHoverBg)))
-			card.Children(func() {
-				a.proxyCardContent(group, name, selected, fg, muted, chipBg, chipHoverBg)
-			})
-			if selectable {
-				card.OnClick(func() { a.selectProxy(group.Name, name) })
-			}
-		}).CellSize(proxyCardFixedWidth, gridCellH)
-		size := grid.Size()
-		grid.Style(s.Width(s.Fill), s.Gap(proxyCardGap), s.Padding(gridTopPad, 0, 0, 0), s.Height(func() float32 {
-			// GridView 的列数和 v.sized 一致：cols = floor((w+gap)/(minW+gap))。
-			// 宽度首帧为 0 时按 1 列兜底，布局后会自动重算。
-			w := size.Get().Width
-			cols := 1
-			if w > 0 {
-				if c := int((w + proxyCardGap) / (proxyCardFixedWidth + proxyCardGap)); c > 1 {
-					cols = c
-				}
-			}
-			rows := (len(names) + cols - 1) / cols
-			if rows < 1 {
-				rows = 1
-			}
-			// 行高 = 单元格高 + Gap，再补上顶部 Padding(10)：MyGo 的 v.h 会把
-			// 上下 padding 减掉，高度不含这 10 会导致最后一行被裁、冒出滚动条。
-			return float32(rows)*(gridCellH+proxyCardGap) - proxyCardGap + gridTopPad
-		}))
-	})
+		// 行高 = 单元格高 + Gap，再补上顶部 Padding(10)：MyGo 的 v.h 会把
+		// 上下 padding 减掉，高度不含这 10 会导致最后一行被裁、冒出滚动条。
+		return float32(rows)*(gridCellH+proxyCardGap) - proxyCardGap + gridTopPad
+	}))
 }
 
 // testAllProxies 标题栏按钮触发：批量测速所有节点。
@@ -536,10 +542,11 @@ func (a *app) testProxyNames(names []string) {
 	for _, name := range names {
 		a.testingProxies[name] = true
 		delete(a.failedProxies, name) // 新一轮测速，先清掉旧的失败标记
+		a.syncNodeState(name)
 	}
 	a.setStatus("proxy.batchStart", a.batchTotal)
-	// v1 视图只建一次：开始测速和自动切到“按延迟”排序都要显式通知页面。
-	a.bumpUI()
+	// 自动切到按延迟排序：只更新各组的列表信号，GridView 按 key 移动卡片。
+	a.refreshAllGroupItems()
 
 	client := a.client
 	go runBatchDelayTest(client, names, batchTestConcurrency,
@@ -578,9 +585,10 @@ func (a *app) applyDelayResult(name string, delay int, err error, gen uint64) {
 	}
 	a.batchDone++
 	a.setStatus("proxy.batchProgress", a.batchDone, a.batchTotal)
-	// 关键：setStatus 只刷新状态栏。v1 的保留式视图必须显式 bump，
-	// 否则状态栏显示“测速完成 81/81”，节点卡片却还停在“测试”。
-	a.bumpUI()
+	// 只唤醒目标节点卡片；按延迟排序时列表顺序可能变，更新列表信号让
+	// GridView 按 key 差量移动，其他节点的卡片不受影响。
+	a.syncNodeState(name)
+	a.refreshAllGroupItems()
 }
 
 // testProxy 在后台测速，完成后把延迟写回对应节点并刷新状态栏。
@@ -600,13 +608,16 @@ func (a *app) testProxy(name string) {
 	}
 	a.testingProxies[name] = true
 	delete(a.failedProxies, name) // 开始重测，先清掉旧的失败标记
-	a.bumpUI()                    // 卡片先切成“测试中”
+	a.syncNodeState(name)         // 卡片先切成“测试中”
 	c := a.client
 	go func() {
 		delay, err := c.testProxyDelay(name)
 		updateUI(func() {
-			// 成功/失败都要重建卡片，不能让旧“测试”文字留在屏幕上。
-			defer a.bumpUI()
+			// 成功/失败都要写回该节点的信号，不能让旧“测试”文字留在屏幕上。
+			defer func() {
+				a.syncNodeState(name)
+				a.refreshAllGroupItems()
+			}()
 			delete(a.testingProxies, name) // 只清除自己，不影响其它正在测速的节点
 			if err != nil || delay <= 0 {
 				// 超时/不可达：meow 返回 504/503 或 delay=0，显式标记让卡片显示"超时"，

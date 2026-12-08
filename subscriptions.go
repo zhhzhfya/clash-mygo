@@ -291,6 +291,9 @@ func (a *app) switchProfile(name string, force bool) {
 			a.testingSpeeds = make(map[string]bool)
 			a.queuedSpeeds = make(map[string]bool)
 			a.speedQueued = make(map[string]bool)
+			// 节点卡片持有的是持久信号，字段清了还要写回信号，旧卡片不会重建。
+			a.resetNodeStates()
+			a.groupItemSigs = nil
 			// 让在途的测速结果失效，并允许再次点击测速按钮。
 			a.batchRun++
 			a.batchTesting = false

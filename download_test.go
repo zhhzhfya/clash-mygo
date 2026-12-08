@@ -373,7 +373,8 @@ func TestSpeedLabelClickableUI(t *testing.T) {
 	}
 }
 
-// 测速完成后写 nodeSpeeds 必须触发代理页重建，否则 v1 保留式视图不会显示速度数字。
+// 测速完成后写 nodeSpeeds 并同步节点信号，速度标签应就地更新，
+// 不必重建整页（信号驱动的细粒度刷新）。
 func TestSpeedResultTriggersViewRefresh(t *testing.T) {
 	old := currentLang
 	currentLang = langSimplified
@@ -400,12 +401,12 @@ func TestSpeedResultTriggersViewRefresh(t *testing.T) {
 	if tt.HasText("5.0 MB/s") {
 		t.Fatalf("unexpected speed label before test, texts %q", tt.Texts())
 	}
-	// 模拟 worker 完成：写结果并通知视图刷新。
+	// 模拟 worker 完成：写结果并只同步目标节点的信号。
 	a.nodeSpeeds["节点 A"] = 5 * 1024 * 1024
-	a.bumpUI()
+	a.syncNodeState("节点 A")
 	tt.Frame()
 	if !tt.HasText("5.0 MB/s") {
-		t.Errorf("speed result not shown after bumpUI, texts %q", tt.Texts())
+		t.Errorf("speed result not shown after node signal update, texts %q", tt.Texts())
 	}
 }
 

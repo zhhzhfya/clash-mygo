@@ -449,3 +449,46 @@ func TestProxyGridViewHeightFitsAllRows(t *testing.T) {
 		}
 	}
 }
+
+// 单节点测速结果只写自己的信号，不 bump 页面信号，也不影响其他节点。
+func TestNodeSignalIsolatedPerNode(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+		cfg:          meowConfig{Port: 7890},
+		groups: []proxyGroup{
+			{Name: "顶层", Type: "select", Proxies: []string{"节点 A", "节点 B"}, Now: "节点 A"},
+		},
+		proxies: map[string]proxyInfo{
+			"节点 A": {Name: "节点 A"},
+			"节点 B": {Name: "节点 B"},
+		},
+		failedProxies:  map[string]bool{},
+		testingProxies: map[string]bool{},
+		measuredDelay:  map[string]int{},
+	}
+	a.initSignals()
+	uiRev := a.revs.ui.Peek()
+	tt := ui.NewTester(a.view, 1100, 760)
+	tt.Frame()
+
+	// 只给 A 写延迟，B 保持原样。
+	a.proxies["节点 A"] = proxyInfo{Name: "节点 A", Delay: 88}
+	a.syncNodeState("节点 A")
+	tt.Frame()
+
+	if got := a.revs.ui.Peek(); got != uiRev {
+		t.Errorf("page signal changed %d -> %d; single-node update must not rebuild the page", uiRev, got)
+	}
+	if !tt.HasText("88") {
+		t.Errorf("target node delay not shown, texts %q", tt.Texts())
+	}
+	if got := a.nodeState("节点 B").Peek(); got != (nodeViewState{}) {
+		t.Errorf("other node state changed to %+v; want zero value", got)
+	}
+}

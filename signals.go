@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -27,7 +28,6 @@ type appRevs struct {
 	bar    *ui.Signal[uint64] // 路由/配置/订阅变化才 bump，驱动侧栏重建
 	stats  *ui.Signal[uint64] // 每秒流量/连接轮询 bump，只刷新函数式文本与流量图，不重建侧栏节点
 	dialog *ui.Signal[uint64]
-	search *ui.Signal[uint64] // 代理组搜索词变化：只重建节点列表，保留输入框焦点
 }
 
 func (a *app) initSignals() {
@@ -36,17 +36,7 @@ func (a *app) initSignals() {
 		bar:    ui.NewSignal(uint64(0)),
 		stats:  ui.NewSignal(uint64(0)),
 		dialog: ui.NewSignal(uint64(0)),
-		search: ui.NewSignal(uint64(0)),
 	}
-}
-
-// bumpSearch 只通知节点列表按新搜索词过滤，不重建分组卡片头部，
-// 否则 TextInput 会在每输入一个字符后被销毁，焦点随之丢失。
-func (a *app) bumpSearch() {
-	if a.revs.search == nil {
-		return
-	}
-	a.revs.search.Set(a.revs.search.Peek() + 1)
 }
 
 // bumpStats 只通知每秒轮询数据（连接数/流量）变化，不重建侧栏卡片节点，
@@ -161,6 +151,133 @@ func (a *app) syncSignals() {
 		s.Set(a.groupSearch[name])
 	}
 	a.syncMode()
+}
+
+// nodeViewState 是单张节点卡片显示所需的全部状态。用值类型信号而不是让
+// 卡片直接读 app 的 map：测速结果只 Set 目标节点，GridView 按 key 复用单元格，
+// 其他节点的卡片完全不参与重建。
+type nodeViewState struct {
+	delay        int
+	failedDelay  bool
+	testingDelay bool
+	speed        float64
+	hasSpeed     bool
+	failedSpeed  bool
+	queuedSpeed  bool
+	testingSpeed bool
+}
+
+// nodeState 返回某个节点的持久显示信号，首次访问时按当前字段建初值。
+// 信号按名字缓存：GridView 的 cell 回调只为新 key 调用，卡片闭包和写回点
+// 必须拿到同一个信号对象。
+func (a *app) nodeState(name string) *ui.Signal[nodeViewState] {
+	if a.nodeStates == nil {
+		a.nodeStates = make(map[string]*ui.Signal[nodeViewState])
+	}
+	if sig, ok := a.nodeStates[name]; ok {
+		return sig
+	}
+	sig := ui.NewSignal(a.currentNodeState(name))
+	a.nodeStates[name] = sig
+	return sig
+}
+
+// currentNodeState 从现有字段快照出某节点的显示状态。
+func (a *app) currentNodeState(name string) nodeViewState {
+	st := nodeViewState{
+		failedDelay:  a.failedProxies[name],
+		testingDelay: a.testingProxies[name],
+		failedSpeed:  a.failedSpeeds[name],
+		queuedSpeed:  a.queuedSpeeds[name],
+		testingSpeed: a.testingSpeeds[name],
+	}
+	if info, ok := a.proxies[name]; ok {
+		st.delay = info.Delay
+	}
+	if bps, ok := a.nodeSpeeds[name]; ok {
+		st.speed, st.hasSpeed = bps, true
+	}
+	return st
+}
+
+// syncNodeState 把某节点的最新字段写回信号。写回点统一调用它，避免漏 Set。
+func (a *app) syncNodeState(name string) {
+	a.nodeState(name).Set(a.currentNodeState(name))
+}
+
+// syncAllNodeStates 在全量刷新字段后同步所有已建信号。信号按节点名缓存，
+// refresh() 换了 a.proxies 后必须同步，否则卡片会一直显示旧状态。
+func (a *app) syncAllNodeStates() {
+	for name := range a.nodeStates {
+		a.nodeStates[name].Set(a.currentNodeState(name))
+	}
+}
+
+// resetNodeStates 切配置时把已建信号清零。不能丢掉 map：GridView 的 cell
+// 闭包仍持有旧信号引用，只能写空值让它们更新。
+func (a *app) resetNodeStates() {
+	for _, sig := range a.nodeStates {
+		if sig.Peek() == (nodeViewState{}) {
+			continue
+		}
+		sig.Set(nodeViewState{})
+	}
+}
+
+// groupItems 返回某个代理组的节点名列表信号。GridView 用它做数据源后，
+// 排序/过滤/测速结果只更新列表，单元格按 key 差量移动，不会整页重建。
+func (a *app) groupItems(group proxyGroup) *ui.Signal[[]string] {
+	if a.groupItemSigs == nil {
+		a.groupItemSigs = make(map[string]*ui.Signal[[]string])
+	}
+	if sig, ok := a.groupItemSigs[group.Name]; ok {
+		return sig
+	}
+	sig := ui.NewSignalFunc(a.computeGroupItems(group), slices.Equal)
+	a.groupItemSigs[group.Name] = sig
+	return sig
+}
+
+// computeGroupItems 按当前排序、超时开关与搜索词算出某组要显示的节点名。
+func (a *app) computeGroupItems(group proxyGroup) []string {
+	names := sortedProxyNames(group.Proxies, a.proxies, a.nodeSpeeds, a.proxySort)
+	if a.hideTimeout {
+		visible := make([]string, 0, len(names))
+		for _, name := range names {
+			if !a.failedProxies[name] {
+				visible = append(visible, name)
+			}
+		}
+		names = visible
+	}
+	if a.groupSearch != nil {
+		if q := strings.TrimSpace(a.groupSearch[group.Name]); q != "" {
+			q = strings.ToLower(q)
+			filtered := make([]string, 0, len(names))
+			for _, name := range names {
+				if strings.Contains(strings.ToLower(name), q) {
+					filtered = append(filtered, name)
+				}
+			}
+			names = filtered
+		}
+	}
+	if len(names) == 0 {
+		return []string{}
+	}
+	return names
+}
+
+// refreshGroupItems 重算单组列表；slices.Equal 让内容没变时不唤醒 GridView。
+func (a *app) refreshGroupItems(group proxyGroup) {
+	a.groupItems(group).Set(a.computeGroupItems(group))
+}
+
+// refreshAllGroupItems 重算所有组（排序/超时开关/配置变化时用）。
+func (a *app) refreshAllGroupItems() {
+	for _, g := range a.groups {
+		a.refreshGroupItems(g)
+	}
 }
 
 func (a *app) S(p *string) *ui.Signal[string] {
