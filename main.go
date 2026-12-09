@@ -521,10 +521,13 @@ func (a *app) view() {
 		// 中间：Split 占满标题栏与状态栏之间的剩余高度。
 		// 侧栏宽度用信号保存，拖到 40 DIP 以下时钳到 200，避免三段按钮文字被挤成省略号。
 		ui.Split(a.F(&a.sidebarWidth), func() {
-			// 左列整列用和 Sidebar 一致的灰底，卡片外围才不会露出窗口白底。
+			// 左列背景和右列一样走 pageBackground()：浅色是浅灰、深色是近黑，
+			// 这样两主题下都比卡片底色深一档，卡片能从底上凸显。
+			// 不能用 Palette.Surface——深色下它和 cardBackground() 取同一个 Surface，
+			// 左列会和卡片撞成一片（浅色下 Surface 与白卡片有区分，故此前没暴露）。
 			// 侧栏卡片只建一次：选中态/数据用响应式属性与函数式文本更新，
 			// 不再整体重建，避免每秒轮询时点击瞬间节点被销毁造成点击丢失。
-			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Surface)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pageBackground())).Children(func() {
 				a.sidebarProxyModeCard()
 				a.sidebarSwitchCards()
 				a.sidebarSubscriptionCard()
@@ -757,10 +760,12 @@ func (a *app) titleBar() {
 // softBorderTheme 基于当前主题做一份浅边框副本。
 // 只改 Border 颜色：MyGo 的 1px 边框是设备无关像素，在高 DPI 屏上会放大到 2 物理像素，
 // 换成更接近背景的灰能让线在视觉上变细，同时保留主题其余配色与明暗切换。
+// 深色 #303034 对背景 #18181b 亮约 24 阶，与浅色 #e8e8ec 对 #ffffff 的 23 阶一致；
+// 之前的 #3a3a40 是按旧背景 #27272a 调的，背景改深后线就显得过亮。
 func softBorderTheme(t *ui.Theme) *ui.Theme {
 	copy := *t
 	if t.Dark {
-		copy.Border = style.Hex("#3a3a40") // 原 #3f3f46，略向背景 #27272a 靠拢
+		copy.Border = style.Hex("#303034") // 对 #18181b 亮约 24 阶，与浅色对比度对齐
 	} else {
 		copy.Border = style.Hex("#e8e8ec") // 原 #d9d9de，接近白卡片 #ffffff
 	}

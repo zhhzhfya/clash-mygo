@@ -69,16 +69,28 @@ func sidebarSelectedBar(a *app, card ui.Element, route string) {
 	ui.Watch(func() string { return a.router.Path() }, func(_, _ string) { card.Repaint() })
 }
 
-// sidebarCardHoverStyle 是左侧导航卡的 hover 态：白色背景 + 四周柔和阴影，
-// 让卡片在鼠标下"浮起"。底色跟随主题令牌（浅色纯白、深色深底），阴影让
-// 白底卡片从侧栏灰底上凸显出来。s.Hover 里的属性必须是常量，不能用响应式
-// 函数，所以用 Palette/LightDark 令牌。
+// sidebarCardHoverStyle 是左侧导航卡的 hover 态。
+// 浅色：白底 + 四周柔和黑阴影，卡片从浅灰侧栏上浮起。
+// 深色：只把卡片底色提亮一档，不加任何阴影——白影会向四周扩散成光晕，
+// 窄亮边又显得刻意；用户确认深色下靠高亮色就够，干净利落。
+// s.Hover 只接受常量属性，颜色一律走 LightDark 令牌。
 func sidebarCardHoverStyle() s.Attr {
 	return s.Hover(
-		s.Background(cardBackground()),
-		s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 5, Spread: 0, Color: s.RGBA(0, 0, 0, 0.16)}),
+		s.Background(hoverCardBackground),
+		// 深色下阴影色透明，等于没有阴影；浅色维持原来的柔和黑影。
+		s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 5, Spread: 0, Color: hoverDarkShadow}),
 	)
 }
+
+// hoverCardBackground 是卡片 hover 底色：浅色仍纯白，深色提亮一档，
+// 让卡片自身从近黑侧栏上“浮起”，不必靠四周发光。
+var hoverCardBackground = s.LightDark(s.Palette.Background, s.RGBA(50, 50, 54, 255))
+
+// hoverDarkShadow 是浅色主题的柔和黑影；深色下完全透明，即深色无阴影。
+var hoverDarkShadow = s.LightDark(s.RGBA(0, 0, 0, 0.16), s.RGBA(0, 0, 0, 0))
+
+// checkedShadowColor 是分段控件选中段的阴影色，比 hover 阴影更淡一档。
+var checkedShadowColor = s.LightDark(s.RGBA(0, 0, 0, 0.12), s.RGBA(255, 255, 255, 0.10))
 
 func sidebarNavTextColor(selected bool, normal s.Color) s.Color {
 	if selected {
@@ -125,7 +137,7 @@ func segmentedWithPointer(selected *ui.Signal[int], onChange func(), fill bool, 
 				// 用 v1 的 state style 跟随信号，而不是构建时 Peek 一次写死：
 				// 否则点击后信号变了，高亮仍留在旧段上，看起来“点不动”。
 				s.Checked(s.Background(pressed),
-					s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: s.RGBA(0, 0, 0, 0.12)})),
+					s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: checkedShadowColor})),
 			}
 			if fill {
 				// 等价于 ChoiceElement.FillEqually：段宽从 0 起 Grow 等分父容器。

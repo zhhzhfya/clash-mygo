@@ -31,7 +31,7 @@ func TestSoftBorderTheme(t *testing.T) {
 
 	darkBase := ui.DarkTheme()
 	dark := softBorderTheme(darkBase)
-	if want := style.Hex("#3a3a40"); dark.Border != want {
+	if want := style.Hex("#303034"); dark.Border != want {
 		t.Errorf("dark border = %v, want %v", dark.Border, want)
 	}
 	if !dark.Dark {
@@ -75,6 +75,80 @@ func TestSidebarCardsFollowThemeSwitch(t *testing.T) {
 	for _, name := range []string{"/settings", "/subscription", "/proxy"} {
 		if got := brightnessAt(name); got > 100 {
 			t.Errorf("card %q after switch = %d, want dark", name, got)
+		}
+	}
+}
+
+// 左列背景必须比侧栏卡片深一档，卡片才能从底上凸显。
+// 深色下尤其容易撞色：Palette.Surface 和 cardBackground() 在深色主题里
+// 取同一个 Surface，若左列误用 Palette.Surface 就会和卡片糊成一片。
+func TestSidebarColumnDarkerThanCards(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter(defaultRoute),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+
+	check := func(label string) {
+		t.Helper()
+		info, ok := tt.AccessNamed("/settings")
+		if !ok {
+			t.Fatalf("%s: settings nav card not found", label)
+		}
+		img := tt.Image()
+		px := func(x, y int) int {
+			r, g, b, _ := img.At(x, y).RGBA()
+			return int((r + g + b) / 3) >> 8
+		}
+		// 卡片左侧 padding 区露出的是左列背景；卡片内部顶部避开文字。
+		column := px(int(info.Bounds.X)-4, int(info.Bounds.Y)+4)
+		card := px(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y)+4)
+		if column >= card-8 {
+			t.Errorf("%s: sidebar column (%d) not darker than card (%d)", label, column, card)
+		}
+	}
+	check("light")
+	tt.SetDark(true)
+	check("dark")
+}
+
+// 深色主题下分隔线（标题栏底边、状态栏顶边、Split 分隔条）不能过亮。
+// 边框色对背景的亮度差应与浅色主题相当（约 23~24 阶），之前按旧背景
+// #27272a 调的 #3a3a40 在新背景 #18181b 上亮 34 阶，显得很突兀。
+func TestDarkBorderLinesNotTooBright(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter(defaultRoute),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+	}
+	tt := ui.NewTester(a.view, 1000, 760)
+	tt.SetDark(true)
+	img := tt.Image()
+	lum := func(x, y int) int {
+		r, g, b, _ := img.At(x, y).RGBA()
+		return int((r + g + b) / 3) >> 8
+	}
+	// 标题栏底边在 y=39，Split 分隔条在 x=250（sidebarWidth=250）。
+	// 各自取相邻背景像素作对比。
+	for _, tc := range []struct {
+		name      string
+		line, bg  image.Point
+	}{
+		{"titlebar bottom", image.Pt(600, 39), image.Pt(600, 37)},
+		{"splitter", image.Pt(250, 400), image.Pt(247, 400)},
+	} {
+		delta := lum(tc.line.X, tc.line.Y) - lum(tc.bg.X, tc.bg.Y)
+		if delta < 12 || delta > 30 {
+			t.Errorf("%s: border is %d brighter than background, want 12~30", tc.name, delta)
 		}
 	}
 }
@@ -649,6 +723,61 @@ func TestSidebarNavCardHoverWhiteWithShadow(t *testing.T) {
 		if shBefore[0]-shAfter[0] < 8 {
 			t.Errorf("%s hover shadow not visible: below (%d,%d,%d -> %d,%d,%d)",
 				name, shBefore[0], shBefore[1], shBefore[2], shAfter[0], shAfter[1], shAfter[2])
+		}
+	}
+}
+
+// 深色主题下 hover 只提亮卡片底色，不加任何阴影/光晕。
+// 白影无论是四周扩散还是窄亮边，观感都像糊了或刻意，用户确认深色不需要阴影。
+func TestSidebarNavCardHoverShadowVisibleInDark(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	tt.SetDark(true)
+
+	info, ok := tt.AccessNamed("/settings")
+	if !ok {
+		t.Fatalf("settings nav card not found")
+	}
+	sample := func(x, y int) uint32 {
+		r, g, b, _ := tt.Image().At(x, y).RGBA()
+		return (r + g + b) / 3 >> 8
+	}
+	cx := int(info.Bounds.X + info.Bounds.W/2)
+	inside := image.Pt(cx, int(info.Bounds.Y)+6)
+	below := image.Pt(cx, int(info.Bounds.Y+info.Bounds.H)+2)
+	above := image.Pt(cx, int(info.Bounds.Y)-2)
+	left := image.Pt(int(info.Bounds.X)-2, int(info.Bounds.Y+info.Bounds.H/2))
+
+	insideBefore, belowBefore := sample(inside.X, inside.Y), sample(below.X, below.Y)
+	aboveBefore, leftBefore := sample(above.X, above.Y), sample(left.X, left.Y)
+	tt.MoveTo(info.Bounds.Center())
+
+	// 1) 卡片内部必须提亮，深色下靠高亮色表达 hover。
+	if got := sample(inside.X, inside.Y) - insideBefore; got < 6 {
+		t.Errorf("dark hover background not lifted: %d -> %d, want +6 or more",
+			insideBefore, sample(inside.X, inside.Y))
+	}
+	// 2) 四周和下方都不能泛光——深色下不要阴影/光晕。
+	for _, tc := range []struct {
+		name   string
+		before uint32
+		pt     image.Point
+	}{
+		{"below", belowBefore, below},
+		{"above", aboveBefore, above},
+		{"left", leftBefore, left},
+	} {
+		if got := int(sample(tc.pt.X, tc.pt.Y)) - int(tc.before); got > 2 {
+			t.Errorf("dark hover glows %s card: %d -> %d (+%d), want <=2",
+				tc.name, tc.before, sample(tc.pt.X, tc.pt.Y), got)
 		}
 	}
 }
