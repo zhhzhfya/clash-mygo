@@ -12,6 +12,13 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// 启动后的静默版本检查要在 5 秒左右触发，不能拖到分钟级。
+func TestStartupUpdateCheckDelay(t *testing.T) {
+	if startupUpdateCheckDelay != 5*time.Second {
+		t.Errorf("startup update check delay = %v, want 5s", startupUpdateCheckDelay)
+	}
+}
+
 // 边框覆盖只改 Border，且浅/深两套色都比 MyGo 默认色更接近各自背景。
 func TestSoftBorderTheme(t *testing.T) {
 	base := ui.LightTheme()

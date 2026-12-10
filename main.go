@@ -22,6 +22,9 @@ const (
 	meowAddr     = "127.0.0.1:9090"
 	githubURL    = "https://github.com/zhhzhfya/clash-mygo"
 	defaultRoute = "/proxy" // 启动后默认进入代理组页
+
+	// 启动后静默检查新版本的延迟：5 秒内不打断用户操作，太久红点又亮得太慢。
+	startupUpdateCheckDelay = 5 * time.Second
 )
 
 // 随便挑的 Lucide 风格图标，只用于示意，可随时替换成自己的 SVG。
@@ -940,9 +943,9 @@ func main() {
 		// 按启动时的系统代理状态设置标题栏、任务栏和托盘图标（dev 模式同样生效）。
 		a.syncAppIcons()
 		a.refresh()
-		// 启动 1 分钟后静默检查一次新版本：只点亮版本号红点，
+		// 启动 5 秒后静默检查一次新版本：只点亮版本号红点，
 		// 不打断当前页面，用户点版本号再走完整的检查/更新流程。
-		time.AfterFunc(time.Minute, func() {
+		time.AfterFunc(startupUpdateCheckDelay, func() {
 			updateUI(func() { a.autoCheckUpdate() })
 		})
 	})
