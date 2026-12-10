@@ -130,9 +130,13 @@ var (
 	segmentCheckedLine = s.LightDark(s.Hex("#e8e9eb"), s.Palette.Border)
 )
 
+// 侧栏列表卡选中态的文字/图标色：浅色用近黑 #232429（用户指定），
+// 深色沿用 Accent 蓝保持可读——深底上 #232429 几乎看不见。
+var sidebarSelectedTextColor = s.LightDark(s.Hex("#232429"), s.Palette.Accent)
+
 func sidebarNavTextColor(selected bool, normal s.Color) s.Color {
 	if selected {
-		return s.Palette.Accent
+		return sidebarSelectedTextColor
 	}
 	return normal
 }

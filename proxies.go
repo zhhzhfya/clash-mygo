@@ -60,19 +60,19 @@ const (
 	proxyCardGap = float32(6)
 )
 
-// proxyCardColors 返回节点卡片的配色：常规浅灰底、选中浅蓝底，hover 都用深色反馈。
+// proxyCardColors 返回节点卡片的配色：常态 #f8f9fc 底、选中 #dae8f5 底，
+// hover 都用深色反馈。边框另由 proxyCardBorderColor 提供（常态灰、选中蓝）。
 func proxyCardColors(selected bool) (bg, fg, muted, chipBg, chipHoverBg, cardHoverBg s.Color) {
-	bg = nodeCardBackground()
+	bg = themeProxyNodeBg
 	fg = s.Palette.Text
 	muted = s.Palette.TextMuted
 	chipBg = s.Palette.SurfaceHover
-	// 延迟/速度小按钮的 hover 反馈要比卡片底色明显：未选中卡底色是
-	// Palette.Surface(#f4f4f5)，若沿用 SurfaceHover(#e9e9ec) 只差十几级灰，
-	// 鼠标放上去几乎看不出按钮边界（选中卡用更深的蓝以叠在浅蓝底上）。
+	// 延迟/速度小按钮的 hover 反馈要比卡片底色明显：若沿用 SurfaceHover
+	// 与浅底只差十几级灰，鼠标放上去几乎看不出按钮边界（选中卡用更深的蓝）。
 	chipHoverBg = s.Palette.Accent.Alpha(0.16)
 	cardHoverBg = s.Palette.SurfaceHover
 	if selected {
-		bg = s.Palette.Accent.Alpha(0.10)
+		bg = themeProxyNodeSelectedBg
 		fg = s.Palette.Accent
 		muted = s.Palette.Accent
 		chipBg = s.Palette.Accent.Alpha(0.18)
@@ -81,6 +81,30 @@ func proxyCardColors(selected bool) (bg, fg, muted, chipBg, chipHoverBg, cardHov
 	}
 	return
 }
+
+// proxyCardBorderColor 返回节点卡边框色：常态 #d5d6d8、选中 #0067c0；深色透明（不画边框）。
+func proxyCardBorderColor(selected bool) s.Color {
+	if selected {
+		return themeProxyNodeSelBorder
+	}
+	return themeProxyNodeBorder
+}
+
+// proxyCardBorderDecor 用 Draw 画 1 物理像素圆角边框，代替 s.BorderWidth(1)。
+// MyGo 的 BorderWidth 按 DIP 绘制，缩放 >1 时会被 round 放大成 2 物理像素，
+// 边框明显偏粗；这里和侧栏卡一样用 1/scale 换成 DIP，任何缩放下都是 1 物理像素。
+func proxyCardBorderDecor(card ui.Element, selected bool) {
+	card.Draw(func(p *ui.Painter, r ui.Rect) {
+		scale := p.Scale()
+		if scale <= 0 {
+			return
+		}
+		w := float32(proxyCardBorderPixels) / scale
+		p.Border(r, proxyCardBorderColor(selected), w, 10)
+	})
+}
+
+const proxyCardBorderPixels = 1
 
 // speedTagText 返回下载速度标签文字。空串表示还没测过，此时按钮 padding 收零，
 // 不占宽度；结构仍是固定的一个按钮，状态变化只重绘文字不动元素树。
@@ -213,6 +237,7 @@ func (a *app) proxyNode(group proxyGroup, name string) {
 	bg, _, _, _, _, cardHoverBg := proxyCardColors(selected)
 	cardBtn := ui.ButtonBase().Label(name).Style(s.Width(proxyCardFixedWidth), s.Padding(6, 10), s.Radius(10), s.Cursor(s.CursorPointer),
 		s.Background(bg), s.Hover(s.Background(cardHoverBg)))
+	proxyCardBorderDecor(cardBtn, selected)
 	fg, muted, chipBg, chipHoverBg := proxyCardFg(selected)
 	cardBtn.Children(func() {
 		a.proxyCardContent(group, name, selected, fg, muted, chipBg, chipHoverBg)
@@ -473,6 +498,7 @@ func (a *app) proxyGroupCardContent(group proxyGroup, t *ui.Theme) {
 		bg, fg, muted, chipBg, chipHoverBg, cardHoverBg := proxyCardColors(selected)
 		card := ui.ButtonBase().Label(name).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(6, 8), s.Radius(10), s.Cursor(s.CursorPointer),
 			s.Background(bg), s.Hover(s.Background(cardHoverBg)))
+		proxyCardBorderDecor(card, selected)
 		card.Children(func() {
 			a.proxyCardContent(group, name, selected, fg, muted, chipBg, chipHoverBg)
 		})

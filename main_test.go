@@ -74,6 +74,15 @@ func TestSidebarCardPalette(t *testing.T) {
 	if got := sidebarCardNavStyle(false, false); got != (style.Color{}) {
 		t.Errorf("unselected background = %v, want transparent", got)
 	}
+	// 选中态文字/图标色：浅 #232429，深沿用 Accent 蓝。
+	wantText := style.LightDark(style.Hex("#232429"), style.Palette.Accent)
+	if got := sidebarNavTextColor(true, style.Palette.Text); got != wantText {
+		t.Errorf("selected text color = %v, want %v", got, wantText)
+	}
+	// 未选中态仍用传入的正常色，不受影响。
+	if got := sidebarNavTextColor(false, style.Palette.Text); got != style.Palette.Text {
+		t.Errorf("unselected text color = %v, want Palette.Text", got)
+	}
 }
 
 // 小圆按钮常态背景：浅色统一 #fcfcfc；深色保持原样——
@@ -100,6 +109,23 @@ func TestSmallRoundButtonPalette(t *testing.T) {
 	wantConn := style.LightDark(style.Hex("#fcfcfc"), style.Hex("#242b33"))
 	if themeConnectionCardBg != wantConn {
 		t.Errorf("connections card bg = %v, want %v", themeConnectionCardBg, wantConn)
+	}
+	// 代理节点卡：常态 #f8f9fc/#d5d6d8，选中 #dae8f5/#0067c0。
+	wantNodeBg := style.LightDark(style.Hex("#f8f9fc"), style.Palette.Background)
+	if themeProxyNodeBg != wantNodeBg {
+		t.Errorf("proxy node bg = %v, want %v", themeProxyNodeBg, wantNodeBg)
+	}
+	wantNodeSelBg := style.LightDark(style.Hex("#dae8f5"), style.Palette.Accent.Alpha(0.10))
+	if themeProxyNodeSelectedBg != wantNodeSelBg {
+		t.Errorf("proxy node selected bg = %v, want %v", themeProxyNodeSelectedBg, wantNodeSelBg)
+	}
+	wantNodeBorder := style.LightDark(style.Hex("#d5d6d8"), style.Color{})
+	if themeProxyNodeBorder != wantNodeBorder {
+		t.Errorf("proxy node border = %v, want %v", themeProxyNodeBorder, wantNodeBorder)
+	}
+	wantNodeSelBorder := style.LightDark(style.Hex("#0067c0"), style.Color{})
+	if themeProxyNodeSelBorder != wantNodeSelBorder {
+		t.Errorf("proxy node selected border = %v, want %v", themeProxyNodeSelBorder, wantNodeSelBorder)
 	}
 }
 

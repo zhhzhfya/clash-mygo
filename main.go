@@ -792,6 +792,12 @@ var (
 	themePaleCardBg      = style.LightDark(style.Hex("#f9f9f9"), style.Palette.Surface)
 	themeNodeBackground  = style.LightDark(style.Palette.Surface, style.Palette.Background)
 	themeCardBorder      = style.LightDark(style.Hex("#e6e6e6"), style.Palette.Border)
+	// 代理节点卡：按参考图——常态 #f8f9fc 底 + 1px #d5d6d8 边框，
+	// 选中 #dae8f5 底 + 1px #0067c0 边框；深色沿用原令牌保持可读。
+	themeProxyNodeBg         = style.LightDark(style.Hex("#f8f9fc"), style.Palette.Background)
+	themeProxyNodeSelectedBg = style.LightDark(style.Hex("#dae8f5"), style.Palette.Accent.Alpha(0.10))
+	themeProxyNodeBorder     = style.LightDark(style.Hex("#d5d6d8"), style.Color{})
+	themeProxyNodeSelBorder  = style.LightDark(style.Hex("#0067c0"), style.Color{})
 	// 小圆按钮常态背景：浅色统一 #fcfcfc，深色沿用各自原色保持可读。
 	// 有底的圆按钮（标题栏工具、订阅卡）深色仍是 SurfaceHover；
 	// 原本透明的角标按钮（代理卡、规则行）深色仍透明。
