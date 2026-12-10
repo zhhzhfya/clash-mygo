@@ -246,7 +246,8 @@ func (a *app) connectionsContent() {
 // connectionCard 画一条连接卡片，仿 Verge：首行 "源IP → 目标" + 相对时间 + 关闭，
 // 第二行三个气泡：类型(网络) / 节点 / 上传下载。
 func (a *app) connectionCard(conn connectionInfo) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(10, 14), s.Background(cardBackground()), s.Radius(10)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(10, 14), s.Background(paleCardBackground()), s.Radius(10),
+		s.BorderWidth(1), s.BorderColor(cardBorder())).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 			ui.Icon(iconNetwork).Style(s.FontSize(16), s.TextColor(s.Palette.Accent))
 			ui.Text(connTitle(conn)).Style(s.Grow(1), s.FontSize(13))

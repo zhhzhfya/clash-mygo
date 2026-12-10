@@ -19,7 +19,7 @@ func TestSoftBorderTheme(t *testing.T) {
 	if got == base {
 		t.Fatal("softBorderTheme must return a copy")
 	}
-	if want := style.Hex("#e8e8ec"); got.Border != want {
+	if want := style.Hex("#dcdce0"); got.Border != want {
 		t.Errorf("light border = %v, want %v", got.Border, want)
 	}
 	if got.Background != base.Background || got.Text != base.Text || got.Dark != base.Dark {
@@ -36,6 +36,103 @@ func TestSoftBorderTheme(t *testing.T) {
 	}
 	if !dark.Dark {
 		t.Error("dark theme lost Dark flag")
+	}
+}
+
+// shellBackground 是标题栏/状态栏/左右列共用的背景：浅色固定 #eff4f9、
+// 深色固定 #1a2129，四处用同一函数，避免主题间出现色块断层。
+func TestShellBackground(t *testing.T) {
+	want := style.LightDark(style.Hex("#eff4f9"), style.Hex("#1a2129"))
+	if got := shellBackground(); got != want {
+		t.Errorf("shellBackground = %v, want %v", got, want)
+	}
+}
+
+// paleCardBackground 是右侧页面卡片统一色：浅色 #f9f9f9，深色仍是 Surface；
+// 与保留给成员选择框等内层控件的纯白 cardBackground() 区分开。
+func TestPaleCardBackground(t *testing.T) {
+	want := style.LightDark(style.Hex("#f9f9f9"), style.Palette.Surface)
+	if got := paleCardBackground(); got != want {
+		t.Errorf("paleCardBackground = %v, want %v", got, want)
+	}
+	if paleCardBackground() == cardBackground() {
+		t.Error("pale card must differ from plain white card in light theme")
+	}
+}
+
+// 侧栏小卡片三态配色：hover 浅 #e6eaef / 深 #242b33；
+// 选中浅 #fcfcfc / 深 #242b33；边框浅 #e9e9e9 / 深主题 Border。
+func TestSidebarCardPalette(t *testing.T) {
+	wantHover := style.LightDark(style.Hex("#e6eaef"), style.Hex("#242b33"))
+	if got := hoverCardBackground; got != wantHover {
+		t.Errorf("hover background = %v, want %v", got, wantHover)
+	}
+	wantSelected := style.LightDark(style.Hex("#fcfcfc"), style.Hex("#242b33"))
+	if got := sidebarCardNavStyle(true, false); got != wantSelected {
+		t.Errorf("selected background = %v, want %v", got, wantSelected)
+	}
+	if got := sidebarCardNavStyle(false, false); got != (style.Color{}) {
+		t.Errorf("unselected background = %v, want transparent", got)
+	}
+}
+
+// 小圆按钮常态背景：浅色统一 #fcfcfc；深色保持原样——
+// 有底的圆按钮仍是 SurfaceHover，原透明的角标按钮仍透明。
+// hover 背景：浅色统一淡灰 #f5f7f9；深色各自沿用原 hover 色。
+func TestSmallRoundButtonPalette(t *testing.T) {
+	wantRound := style.LightDark(style.Hex("#fcfcfc"), style.Palette.SurfaceHover)
+	if themeRoundButtonBg != wantRound {
+		t.Errorf("round button bg = %v, want %v", themeRoundButtonBg, wantRound)
+	}
+	wantGhost := style.LightDark(style.Hex("#fcfcfc"), style.Transparent)
+	if themeGhostButtonBg != wantGhost {
+		t.Errorf("ghost button bg = %v, want %v", themeGhostButtonBg, wantGhost)
+	}
+	wantRoundHover := style.LightDark(style.Hex("#f5f7f9"), style.Palette.SurfacePressed)
+	if themeRoundButtonHoverBg != wantRoundHover {
+		t.Errorf("round button hover bg = %v, want %v", themeRoundButtonHoverBg, wantRoundHover)
+	}
+	wantGhostHover := style.LightDark(style.Hex("#f5f7f9"), style.Palette.SurfaceHover)
+	if themeGhostButtonHoverBg != wantGhostHover {
+		t.Errorf("ghost button hover bg = %v, want %v", themeGhostButtonHoverBg, wantGhostHover)
+	}
+	// 底部连接卡片固定 #fcfcfc / 深 #242b33。
+	wantConn := style.LightDark(style.Hex("#fcfcfc"), style.Hex("#242b33"))
+	if themeConnectionCardBg != wantConn {
+		t.Errorf("connections card bg = %v, want %v", themeConnectionCardBg, wantConn)
+	}
+}
+
+// 分段控件配色对齐主题选择器：track 浅 #f7fafc、未选中段 #fbfcfd + 灰字 #5b5f6d、
+// 选中段白底 + 1px #e8e9eb 边框（去掉阴影）；深色沿用主题令牌。
+func TestSegmentPalette(t *testing.T) {
+	wantTrack := style.LightDark(style.Hex("#f7fafc"), style.Palette.Surface)
+	if segmentTrackBg != wantTrack {
+		t.Errorf("segmentTrackBg = %v, want %v", segmentTrackBg, wantTrack)
+	}
+	wantIdle := style.LightDark(style.Hex("#fbfcfd"), style.Palette.Surface)
+	if segmentIdleBg != wantIdle {
+		t.Errorf("segmentIdleBg = %v, want %v", segmentIdleBg, wantIdle)
+	}
+	wantIdleText := style.LightDark(style.Hex("#5b5f6d"), style.Palette.Text)
+	if segmentIdleText != wantIdleText {
+		t.Errorf("segmentIdleText = %v, want %v", segmentIdleText, wantIdleText)
+	}
+	wantChecked := style.LightDark(style.Hex("#ffffff"), style.Palette.SurfacePressed)
+	if segmentCheckedBg != wantChecked {
+		t.Errorf("segmentCheckedBg = %v, want %v", segmentCheckedBg, wantChecked)
+	}
+	wantLine := style.LightDark(style.Hex("#e8e9eb"), style.Palette.Border)
+	if segmentCheckedLine != wantLine {
+		t.Errorf("segmentCheckedLine = %v, want %v", segmentCheckedLine, wantLine)
+	}
+}
+
+// cardBorder 是白卡片 1px 边框：浅色 #e6e6e6，深色沿用主题 Border。
+func TestCardBorder(t *testing.T) {
+	want := style.LightDark(style.Hex("#e6e6e6"), style.Palette.Border)
+	if got := cardBorder(); got != want {
+		t.Errorf("cardBorder = %v, want %v", got, want)
 	}
 }
 
@@ -79,10 +176,9 @@ func TestSidebarCardsFollowThemeSwitch(t *testing.T) {
 	}
 }
 
-// 左列背景必须比侧栏卡片深一档，卡片才能从底上凸显。
-// 深色下尤其容易撞色：Palette.Surface 和 cardBackground() 在深色主题里
-// 取同一个 Surface，若左列误用 Palette.Surface 就会和卡片糊成一片。
-func TestSidebarColumnDarkerThanCards(t *testing.T) {
+// 侧栏卡片常态透明：卡片内部底色应等于左列背景色（靠 1px 边框区分边界），
+// 且明暗切换时两者都跟随主题，不会出现卡片滞留旧底色。
+func TestSidebarCardsTransparentOverColumn(t *testing.T) {
 	old := currentLang
 	currentLang = langSimplified
 	defer func() { currentLang = old }()
@@ -103,13 +199,13 @@ func TestSidebarColumnDarkerThanCards(t *testing.T) {
 		img := tt.Image()
 		px := func(x, y int) int {
 			r, g, b, _ := img.At(x, y).RGBA()
-			return int((r + g + b) / 3) >> 8
+			return int((r+g+b)/3) >> 8
 		}
-		// 卡片左侧 padding 区露出的是左列背景；卡片内部顶部避开文字。
-		column := px(int(info.Bounds.X)-4, int(info.Bounds.Y)+4)
-		card := px(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y)+4)
-		if column >= card-8 {
-			t.Errorf("%s: sidebar column (%d) not darker than card (%d)", label, column, card)
+		// 卡片左侧 padding 区露出的是左列背景；卡片内部顶部避开文字与边框。
+		column := px(int(info.Bounds.X)-4, int(info.Bounds.Y)+6)
+		card := px(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y)+6)
+		if column != card {
+			t.Errorf("%s: sidebar card should be transparent over column, but column=%d card=%d", label, column, card)
 		}
 	}
 	check("light")
@@ -117,9 +213,10 @@ func TestSidebarColumnDarkerThanCards(t *testing.T) {
 	check("dark")
 }
 
-// 深色主题下分隔线（标题栏底边、状态栏顶边、Split 分隔条）不能过亮。
+// 深色主题下 Split 分隔条不能过亮。
 // 边框色对背景的亮度差应与浅色主题相当（约 23~24 阶），之前按旧背景
 // #27272a 调的 #3a3a40 在新背景 #18181b 上亮 34 阶，显得很突兀。
+// 标题栏底边、状态栏顶边已按要求去掉，不再断言。
 func TestDarkBorderLinesNotTooBright(t *testing.T) {
 	old := currentLang
 	currentLang = langSimplified
@@ -135,15 +232,13 @@ func TestDarkBorderLinesNotTooBright(t *testing.T) {
 	img := tt.Image()
 	lum := func(x, y int) int {
 		r, g, b, _ := img.At(x, y).RGBA()
-		return int((r + g + b) / 3) >> 8
+		return int((r+g+b)/3) >> 8
 	}
-	// 标题栏底边在 y=39，Split 分隔条在 x=250（sidebarWidth=250）。
-	// 各自取相邻背景像素作对比。
+	// Split 分隔条在 x=250（sidebarWidth=250），取相邻背景像素作对比。
 	for _, tc := range []struct {
-		name      string
-		line, bg  image.Point
+		name     string
+		line, bg image.Point
 	}{
-		{"titlebar bottom", image.Pt(600, 39), image.Pt(600, 37)},
 		{"splitter", image.Pt(250, 400), image.Pt(247, 400)},
 	} {
 		delta := lum(tc.line.X, tc.line.Y) - lum(tc.bg.X, tc.bg.Y)
@@ -256,20 +351,30 @@ func TestPages(t *testing.T) {
 		}
 	}
 
-	// 系统代理与虚拟网卡两张开关卡应在同一行并排，且各自能放下标签与 Switch。
+	// 系统代理与虚拟网卡两张开关卡应竖排成两行（系统代理在上），各占满宽。
 	proxyCard, proxyOK := tt.AccessNamed("/overview")
 	tunCard, tunOK := tt.AccessNamed("/tun")
 	if !proxyOK || !tunOK {
 		t.Errorf("switch cards not accessible: system=%v tun=%v, texts %q", proxyOK, tunOK, tt.Texts())
 	} else {
-		if proxyCard.Bounds.Y != tunCard.Bounds.Y {
-			t.Errorf("switch cards not in one row: system %+v, tun %+v", proxyCard.Bounds, tunCard.Bounds)
+		if proxyCard.Bounds.Y >= tunCard.Bounds.Y {
+			t.Errorf("switch cards not stacked in two rows: system %+v, tun %+v", proxyCard.Bounds, tunCard.Bounds)
 		}
-		if proxyCard.Bounds.X >= tunCard.Bounds.X {
-			t.Errorf("switch cards not side by side: system %+v, tun %+v", proxyCard.Bounds, tunCard.Bounds)
+		if proxyCard.Bounds.X != tunCard.Bounds.X {
+			t.Errorf("switch cards not left-aligned: system %+v, tun %+v", proxyCard.Bounds, tunCard.Bounds)
 		}
-		if proxyCard.Bounds.W < 80 || tunCard.Bounds.W < 80 {
-			t.Errorf("switch cards too narrow: system %.1f, tun %.1f", proxyCard.Bounds.W, tunCard.Bounds.W)
+		if proxyCard.Bounds.W < 180 || tunCard.Bounds.W < 180 {
+			t.Errorf("switch cards not full width: system %.1f, tun %.1f", proxyCard.Bounds.W, tunCard.Bounds.W)
+		}
+	}
+
+	// 连接卡片固定在侧栏最底部：其纵向位置必须低于最后一张导航卡（设置）。
+	if conn, ok := tt.AccessNamed("/connections"); ok {
+		if settings, ok := tt.AccessNamed("/settings"); ok {
+			if conn.Bounds.Y <= settings.Bounds.Y {
+				t.Errorf("connections card not at sidebar bottom: conn y=%.0f, settings y=%.0f",
+					conn.Bounds.Y, settings.Bounds.Y)
+			}
 		}
 	}
 
@@ -367,6 +472,10 @@ func TestPages(t *testing.T) {
 	}
 	if !tt.HasText("sub-A") || !tt.HasText("远程") {
 		t.Errorf("remote profile card missing, texts %q", tt.Texts())
+	}
+	// 查看 YAML / 刷新按钮已从侧栏小卡片挪到每张订阅卡片右上角。
+	if !tt.HasText(tr("sub.view.title")) || !tt.HasText(tr("sub.refresh")) {
+		t.Errorf("profile card missing view/refresh buttons, texts %q", tt.Texts())
 	}
 	if err := tt.Click("使用配置 sub-A"); err != nil {
 		t.Fatal(err)
@@ -660,8 +769,8 @@ func TestProxySortSegmentedClick(t *testing.T) {
 	}
 }
 
-// 侧栏导航卡 hover 的预期效果：白色底 + 周围阴影（卡片浮起），不是浅蓝高亮。
-func TestSidebarNavCardHoverWhiteWithShadow(t *testing.T) {
+// 侧栏导航卡 hover 的预期效果：底色换 #e6eaef，且不加阴影（纯色块，不浮起）。
+func TestSidebarNavCardHoverColorNoShadow(t *testing.T) {
 	old := currentLang
 	currentLang = langSimplified
 	defer func() { currentLang = old }()
@@ -681,9 +790,9 @@ func TestSidebarNavCardHoverWhiteWithShadow(t *testing.T) {
 		r, g, b, _ := img.At(p.X, p.Y).RGBA()
 		return [3]uint32{r >> 8, g >> 8, b >> 8}
 	}
-	// 卡片内部顶部 padding 空白区（避开文字/图标）：hover 后应保持白色，不能变浅蓝。
-	inside := image.Pt(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y)+4)
-	// 卡片正下方外侧：hover 后应出现阴影而变暗。
+	// 卡片内部顶部 padding 空白区（避开文字/图标）：hover 后应变成 #e6eaef (230,234,239)。
+	inside := image.Pt(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y)+6)
+	// 卡片正下方外侧：hover 后不应出现阴影（纯色块，不浮起）。
 	below := image.Pt(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y+info.Bounds.H)+2)
 
 	insideBefore := sample(inside)
@@ -692,37 +801,71 @@ func TestSidebarNavCardHoverWhiteWithShadow(t *testing.T) {
 	insideAfter := sample(inside)
 	belowAfter := sample(below)
 
-	// 1) hover 后卡片内部仍是白色，不是主题蓝。
-	if insideAfter[0] < 245 || insideAfter[1] < 245 || insideAfter[2] < 245 {
-		t.Errorf("hover background should stay white, got (%d,%d,%d) [before (%d,%d,%d)]",
-			insideAfter[0], insideAfter[1], insideAfter[2], insideBefore[0], insideBefore[1], insideBefore[2])
+	// 1) hover 底色应是 #e6eaef，容差 ±3（抗锯齿/取整）。
+	for i, want := range [3]uint32{230, 234, 239} {
+		if got := insideAfter[i]; got < want-3 || got > want+3 {
+			t.Errorf("hover bg channel %d = %d, want ~%d [before (%d,%d,%d)]",
+				i, got, want, insideBefore[0], insideBefore[1], insideBefore[2])
+		}
 	}
-	// 2) hover 后卡片周围出现阴影：外侧像素明显变暗。
-	if belowBefore[0]-belowAfter[0] < 8 {
-		t.Errorf("hover shadow not visible: below (%d,%d,%d -> %d,%d,%d)",
+	// 2) hover 不应有阴影：外侧像素亮度不变。
+	if belowBefore[0] != belowAfter[0] || belowBefore[1] != belowAfter[1] || belowBefore[2] != belowAfter[2] {
+		t.Errorf("hover shadow should be absent: below (%d,%d,%d -> %d,%d,%d)",
 			belowBefore[0], belowBefore[1], belowBefore[2], belowAfter[0], belowAfter[1], belowAfter[2])
 	}
 
-	// 连接卡（流量图）和订阅卡也是侧栏导航卡，hover 必须同样是白底 + 阴影，
-	// 不能残留旧的 SurfaceHover 灰底。
-	for _, name := range []string{"/connections", "/subscription"} {
+	// 订阅卡也是侧栏导航卡，hover 必须同样是 #e6eaef 无阴影。
+	// 连接卡（流量图）已固定在侧栏底部、固定 #fcfcfc 底，不参与三态，下面单独断言。
+	for _, name := range []string{"/subscription"} {
 		info, ok := tt.AccessNamed(name)
 		if !ok {
 			t.Errorf("%s card not found", name)
 			continue
 		}
-		bg := image.Pt(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y)+4)
+		bg := image.Pt(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y)+6)
 		sh := image.Pt(int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y+info.Bounds.H)+2)
 		bgBefore, shBefore := sample(bg), sample(sh)
 		tt.MoveTo(info.Bounds.Center())
 		bgAfter, shAfter := sample(bg), sample(sh)
-		if bgAfter[0] < 245 || bgAfter[1] < 245 || bgAfter[2] < 245 {
-			t.Errorf("%s hover background should stay white, got (%d,%d,%d) [before (%d,%d,%d)]",
-				name, bgAfter[0], bgAfter[1], bgAfter[2], bgBefore[0], bgBefore[1], bgBefore[2])
+		for i, want := range [3]uint32{230, 234, 239} {
+			if got := bgAfter[i]; got < want-3 || got > want+3 {
+				t.Errorf("%s hover bg channel %d = %d, want ~%d [before (%d,%d,%d)]",
+					name, i, got, want, bgBefore[0], bgBefore[1], bgBefore[2])
+			}
 		}
-		if shBefore[0]-shAfter[0] < 8 {
-			t.Errorf("%s hover shadow not visible: below (%d,%d,%d -> %d,%d,%d)",
+		if shBefore[0] != shAfter[0] || shBefore[1] != shAfter[1] || shBefore[2] != shAfter[2] {
+			t.Errorf("%s hover shadow should be absent: below (%d,%d,%d -> %d,%d,%d)",
 				name, shBefore[0], shBefore[1], shBefore[2], shAfter[0], shAfter[1], shAfter[2])
+		}
+	}
+
+	// 选中卡片 hover 时保持选中底色（#fcfcfc ≈ 252,252,252）不变，不能变灰。
+	selected, ok := tt.AccessNamed("/proxy")
+	if !ok {
+		t.Fatalf("selected /proxy card not found")
+	}
+	selPt := image.Pt(int(selected.Bounds.X+selected.Bounds.W/2), int(selected.Bounds.Y)+6)
+	selBefore := sample(selPt)
+	tt.MoveTo(selected.Bounds.Center())
+	selAfter := sample(selPt)
+	for i, want := range [3]uint32{252, 252, 252} {
+		if got := selAfter[i]; got < want-3 || got > want+3 {
+			t.Errorf("selected card hover changed bg channel %d = %d, want ~%d [before (%d,%d,%d)]",
+				i, got, want, selBefore[0], selBefore[1], selBefore[2])
+		}
+	}
+
+	// 底部连接卡片固定 #fcfcfc 底（≈252），hover 也不变灰；未选中态亦如此。
+	if conn, ok := tt.AccessNamed("/connections"); ok {
+		pt := image.Pt(int(conn.Bounds.X+conn.Bounds.W/2), int(conn.Bounds.Y)+6)
+		before := sample(pt)
+		tt.MoveTo(conn.Bounds.Center())
+		after := sample(pt)
+		for i, want := range [3]uint32{252, 252, 252} {
+			if got := after[i]; got < want-3 || got > want+3 {
+				t.Errorf("connections card hover bg channel %d = %d, want ~%d [before (%d,%d,%d)]",
+					i, got, want, before[0], before[1], before[2])
+			}
 		}
 	}
 }
@@ -782,7 +925,7 @@ func TestSidebarNavCardHoverShadowVisibleInDark(t *testing.T) {
 	}
 }
 
-// 选中态侧栏卡：白底 + 左侧 2px 蓝色边框；未选中卡白底无蓝边。
+// 选中态侧栏卡：#fcfcfc 底 + 左侧 2px 蓝色标识条；未选中卡透明无蓝条。
 func TestSidebarNavCardSelectedWhiteWithBlueBorder(t *testing.T) {
 	old := currentLang
 	currentLang = langSimplified

@@ -7,12 +7,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// sidebarSubscriptionCard 是流量卡片下方的当前订阅小卡片：
-// 第一行订阅名 + 查看 YAML / 刷新 两个圆形图标按钮，第二行类型 + 更新时间。
-// 卡片空白处点击跳到订阅页，和侧栏「订阅」项同一个路由。
+// sidebarSubscriptionCard 是连接卡片下方的当前订阅小卡片，单行布局：
+// 订阅图标 + “订阅”文字 + 右侧当前订阅名。查看 YAML / 刷新按钮已移到
+// 订阅页每个档案卡片的右上角（见 subscriptions.go 的 profileCard）。
+// 点击卡片跳到订阅页，和侧栏「订阅」项同一个路由。
 func (a *app) sidebarSubscriptionCard() {
-	t := ui.Current().Theme()
-	// 当前订阅名在点击回调里实时读取（订阅切换后 bar 信号会更新）。
+	// 当前订阅名在文本回调里实时读取（订阅切换后 bar 信号会更新）。
 	activeName := func() string {
 		if a.profiles.Active == "" {
 			return localProfile
@@ -20,59 +20,31 @@ func (a *app) sidebarSubscriptionCard() {
 		return a.profiles.Active
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 8, 0, 8)).Children(func() {
-		card := ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(10, 12), s.Radius(sidebarCardRadius), s.Cursor(s.CursorPointer),
-			s.Background(a.navBg("/subscription")),
-			sidebarCardHoverStyle()).Label("/subscription")
-		sidebarSelectedBar(a, card, "/subscription")
+		hover := ui.NewSignal(false)
+		card := ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(sidebarCardRadius), s.Cursor(s.CursorPointer),
+			s.Background(a.navBgWithHover("/subscription", hover))).Label("/subscription")
+		card.OnHover(func(in bool) { hover.Set(in) })
+		sidebarSelectedDecor(a, card, "/subscription")
 		card.OnClick(func() {
 			a.router.Push("/subscription")
 			a.refresh()
 		})
 		card.Children(func() {
 			fg := a.navTextColor("/subscription", s.Palette.Text)
-			// 第一行：订阅名称 + 查看内容 / 刷新 圆形按钮。
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Icon(iconSub).Style(s.FontSize(14), s.TextColor(fg))
+				ui.Text(tr("nav.subscription")).Style(s.FontSize(12), s.TextColor(fg))
+				ui.Box().Style(s.Grow(1), s.Height(1))
 				ui.Text(func() string {
 					a.revs.bar.Get()
 					return profileDisplayName(activeName())
-				}).Style(s.FontSize(12), s.Grow(1), s.SingleLine(true), s.TextColor(fg))
-				a.smallRoundIconButton(t, tr("sub.view.title"), iconEye, func() {
-					a.openProfileView(activeName())
-				}, false)
-				a.smallRoundIconButton(t, tr("sub.refresh"), iconRefresh, func() {
-					p, ok := findProfile(a.profiles, activeName())
-					if ok && p.URL != "" {
-						a.refreshSubscription(p.Name)
-					} else {
-						a.refresh() // 本地配置没有订阅地址，只重新读取 meow 状态
-					}
-				}, false)
-			})
-			// 第二行：订阅类型（本地/远程）+ 更新时间（多久前），跟随 bar 信号。
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				muted := a.navTextColor("/subscription", s.Palette.TextMuted)
-				ui.Text(func() string {
-					a.revs.bar.Get()
-					p, ok := findProfile(a.profiles, activeName())
-					if ok && p.URL != "" {
-						return tr("sub.remote")
-					}
-					return tr("sub.local")
-				}).Style(s.FontSize(11), s.TextColor(muted), s.Grow(1))
-				ui.Text(func() string {
-					a.revs.bar.Get()
-					p, ok := findProfile(a.profiles, activeName())
-					if !ok {
-						return ""
-					}
-					return formatRelative(p.LastUpdated)
-				}).Style(s.FontSize(11), s.TextColor(muted))
+				}).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(fg))
 			})
 		})
 	})
 }
 
-// smallRoundIconButton 是订阅小卡片里的圆形图标按钮：浅灰圆底，hover 加深，小手光标。
+// smallRoundIconButton 是订阅小卡片里的圆形图标按钮：浅色 #fcfcfc 圆底，hover 淡灰 #f5f7f9，小手光标。
 // 卡片选中时改成淡蓝底蓝图标，浅蓝底上才协调。
 func (a *app) smallRoundIconButton(_ *ui.Theme, label string, icon *ui.SVG, fn func(), selected bool) {
 	// 背景/图标色响应式跟随选中态，节点本身不重建；s.Hover 只接受常量，统一用按压色。
@@ -82,9 +54,9 @@ func (a *app) smallRoundIconButton(_ *ui.Theme, label string, icon *ui.SVG, fn f
 			if selected {
 				return s.Palette.Accent.Alpha(0.18)
 			}
-			return s.Palette.SurfaceHover
+			return themeRoundButtonBg
 		}),
-		s.Hover(s.Background(s.Palette.SurfacePressed)))
+		s.Hover(s.Background(themeRoundButtonHoverBg)))
 	b.Children(func() {
 		ui.Icon(icon).Style(s.FontSize(11), s.TextColor(func() s.Color {
 			if selected {

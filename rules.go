@@ -162,17 +162,17 @@ func (a *app) ruleListSection(t *ui.Theme) {
 	})
 }
 
-// ruleMoveButton 是规则行的上移/下移图标按钮：平时透明底 + 灰色箭头，hover 灰底；
+// ruleMoveButton 是规则行的上移/下移图标按钮：浅色 #fcfcfc 圆底 + 灰色箭头（深色平时透明），hover 淡灰 #f5f7f9；
 // 到边界（第一行不能再上移、末行不能再下移）时禁用，图标变淡且不响应点击。
 func ruleMoveButton(_ *ui.Theme, label string, icon *ui.SVG, enabled bool, fn func()) {
 	cursor := s.CursorPointer
 	attrs := []s.Attr{
 		s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Radius(999),
-		s.Cursor(cursor), s.Background(s.Color{}),
+		s.Cursor(cursor), s.Background(themeGhostButtonBg),
 	}
 	fg := s.Palette.TextMuted
 	if enabled {
-		attrs = append(attrs, s.Hover(s.Background(s.Palette.SurfaceHover)))
+		attrs = append(attrs, s.Hover(s.Background(themeGhostButtonHoverBg)))
 	} else {
 		attrs = append(attrs, s.Cursor(s.CursorDefault))
 		fg = s.Palette.TextMuted.Alpha(0.35)

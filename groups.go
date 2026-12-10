@@ -41,7 +41,7 @@ func (a *app) groupPage() {
 }
 
 func (a *app) groupsPageContent(t *ui.Theme) {
-	card(tr("group.create.title"), func() {
+	paleCard(tr("group.create.title"), func() {
 		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 			a.input(&a.groupName).Placeholder(tr("group.name")).Style(style.Width(150), style.FontSize(12))
 			a.choice(&a.groupType, []string{"select", "url-test", "fallback"}).Style(style.FontSize(12))
@@ -68,7 +68,7 @@ func (a *app) groupsPageContent(t *ui.Theme) {
 		})
 	})
 
-	card(tr("group.list.title"), func() {
+	paleCard(tr("group.list.title"), func() {
 		if len(a.groups) == 0 {
 			ui.Text(tr("group.empty")).Style(style.TextColor(style.Palette.TextMuted), style.FontSize(12))
 			return

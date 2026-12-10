@@ -46,7 +46,7 @@ func (a *app) proxyPage() {
 	})
 }
 
-// nodeCardBackground 是节点卡片的常规底色：浅色用浅灰 Palette.Surface（分组容器是白底，
+// nodeCardBackground 是节点卡片的常规底色：浅色用浅灰 Palette.Surface（分组容器是 #f9f9f9，
 // 必须有色差才能区分）；深色用更深的 Palette.Background（分组容器是 Palette.Surface）。
 // 用主题令牌而不是捕获的 ui.Theme，切换深浅色时无需重建节点即可变色。
 func nodeCardBackground() s.Color { return themeNodeBackground }
@@ -353,20 +353,20 @@ func runBatchDelayTest(client *meowClient, names []string, concurrency int, onDo
 	}
 }
 
-// smallIconButton 是分组卡片右上角的小图标按钮：hover 灰底，平时透明。
+// smallIconButton 是分组卡片右上角的小图标按钮：浅色 #fcfcfc 圆底，hover 淡灰 #f5f7f9；深色平时透明。
 func smallIconButton(_ *ui.Theme, label string, icon *ui.SVG, fn func()) {
 	b := ui.ButtonBase().Label(label).Style(s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.Radius(20),
-		s.Cursor(s.CursorPointer), s.Background(s.Color{}), s.Hover(s.Background(s.Palette.SurfaceHover)))
+		s.Cursor(s.CursorPointer), s.Background(themeGhostButtonBg), s.Hover(s.Background(themeGhostButtonHoverBg)))
 	b.Children(func() {
 		ui.Icon(icon).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	}).OnClick(fn)
 }
 
-// smallDangerIconButton 是轻量危险图标按钮：平时透明底 + 灰色图标，
+// smallDangerIconButton 是轻量危险图标按钮：浅色 #fcfcfc 圆底 + 灰色图标（深色平时透明），
 // hover 红底 + 白图标（和标题栏关闭按钮同一套配色）。用于删除/断开等操作。
 func smallDangerIconButton(_ *ui.Theme, label string, icon *ui.SVG, fn func()) {
 	b := ui.ButtonBase().Label(label).Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Radius(999),
-		s.Cursor(s.CursorPointer), s.Background(s.Color{}), s.Hover(s.Background(s.Palette.Danger)))
+		s.Cursor(s.CursorPointer), s.Background(themeGhostButtonBg), s.Hover(s.Background(s.Palette.Danger)))
 	b.Children(func() {
 		ui.Icon(icon).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
 			s.Hover(s.TextColor(s.RGB(255, 255, 255))))
@@ -387,7 +387,8 @@ func (a *app) proxyGroupCard(group proxyGroup) {
 	if a.groupCollapsed == nil {
 		a.groupCollapsed = make(map[string]bool)
 	}
-	ui.Column().Style(s.Gap(0), s.Padding(5, 5, 10, 10), s.Background(cardBackground()), s.Radius(t.Radius+4)).Children(func() {
+	ui.Column().Style(s.Gap(0), s.Padding(5, 5, 10, 10), s.Background(paleCardBackground()), s.Radius(t.Radius+4),
+		s.BorderWidth(1), s.BorderColor(cardBorder())).Children(func() {
 		ui.Dynamic(func() {
 			a.revs.ui.Get()
 			a.proxyGroupCardContent(group, t)

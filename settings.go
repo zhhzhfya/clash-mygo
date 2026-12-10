@@ -21,7 +21,8 @@ func (a *app) settingsPage() {
 		// 退出行留在 Dynamic 外。MyGo 的按钮在松开指针时才触发点击，
 		// 如果 bumpUI 恰好在按下和松开之间重建整张卡片，按钮会被换掉，
 		// 那一次点击就丢了（表现为“要点第二次”）。
-		ui.Column().Style(s.Background(cardBackground()), s.Radius(t.Radius+4)).Children(func() {
+		ui.Column().Style(s.Background(paleCardBackground()), s.Radius(t.Radius+4),
+			s.BorderWidth(1), s.BorderColor(cardBorder())).Children(func() {
 			// 统一行高：固定 40px + 垂直居中，行间用顶边 1px（主题灰线）分割。
 			const rowHeight = 40
 			ui.Dynamic(func() {

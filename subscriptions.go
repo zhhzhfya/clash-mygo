@@ -56,7 +56,7 @@ func (a *app) subscriptionPage() {
 		// MyGo 1.0 视图只构建一次：档案列表/选中态由 ui 信号驱动重建。
 		ui.Dynamic(func() {
 			a.revs.ui.Get()
-			card(tr("sub.add.title"), func() {
+			paleCard(tr("sub.add.title"), func() {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					a.input(&a.subName).Placeholder(tr("sub.name")).Style(s.Width(150), s.FontSize(12))
 					a.input(&a.subURL).Placeholder(tr("sub.url")).Style(s.Grow(1), s.FontSize(12))
@@ -84,7 +84,7 @@ func (a *app) subscriptionPage() {
 
 			// 标题行右端放「全部刷新」：串行刷新所有远程订阅，避免并发读写档案竞态。
 			// 容器 padding 与代理分组卡片对齐（s.Padding(5, 5, 10, 10)）。
-			cardWithActionPad(tr("sub.list.title"), func() {
+			paleCardWithActionPad(tr("sub.list.title"), func() {
 				ui.Button(tr("sub.refreshAll")).Style(s.FontSize(11), s.Cursor(s.CursorPointer)).OnClick(func() {
 					a.refreshAllSubscriptions()
 				})
@@ -177,13 +177,22 @@ func (a *app) profileCard(name string, p profile) {
 
 	btn.Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
-			// 名称 + 使用中标记
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+			// 名称 + 使用中标记 + 右上角操作（查看 YAML / 刷新，从侧栏小卡片挪来）。
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Text(profileDisplayName(name)).Style(s.FontWeight(s.Bold), s.FontSize(15), s.SingleLine(true), s.Grow(1), s.TextColor(fg))
 				if active {
 					// “使用中”用醒目绿色强调当前档案，和蓝色卡片标题区分开。
 					ui.Text(tr("sub.active")).Style(s.FontSize(12), s.TextColor(s.Palette.Success), s.Background(s.Palette.
 						Success.Alpha(0.14)), s.Radius(4), s.Padding(0, 4))
+				}
+				a.smallRoundIconButton(theme, tr("sub.view.title"), iconEye, func() {
+					a.openProfileView(name)
+				}, active)
+				// 本地配置没有订阅地址，刷新无意义；远程订阅才显示刷新按钮。
+				if p.URL != "" {
+					a.smallRoundIconButton(theme, tr("sub.refresh"), iconRefresh, func() {
+						a.refreshSubscription(name)
+					}, active)
 				}
 			})
 
@@ -205,6 +214,7 @@ func (a *app) profileCard(name string, p profile) {
 				ui.Text(trf("sub.counts", p.ProxyCount, p.GroupCount, p.RuleCount)).Style(s.FontSize(11), s.TextColor(muted))
 				ui.Box().Style(s.Grow(1), s.Height(1))
 				// 快照（URL 为空但非 local）也能删除，否则存了就清不掉；真正的本地配置不可删。
+				// 刷新已改成右上角图标按钮，这里只留删除。
 				if p.URL != "" || name != localProfile {
 					smallBtn := func(label string, fn func()) {
 						b := ui.ButtonBase().Label(label).Style(s.Cursor(s.CursorPointer), s.Padding(2, 6), s.Radius(4),
@@ -215,9 +225,6 @@ func (a *app) profileCard(name string, p profile) {
 						}).OnClick(func() {
 							fn()
 						})
-					}
-					if p.URL != "" {
-						smallBtn(tr("sub.refresh"), func() { a.refreshSubscription(p.Name) })
 					}
 					smallBtn(tr("sub.delete"), func() { a.deleteSubscription(p.Name) })
 				}

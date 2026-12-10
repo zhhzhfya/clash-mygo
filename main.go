@@ -74,6 +74,8 @@ var (
 	iconSave = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>`)
 	// 状态栏内存占用前的内存条图标。
 	iconMemory = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="10" rx="1"/><path d="M6 11v2M10 11v2M14 11v2M18 11v2"/></svg>`)
+	// 系统代理开关卡图标：地球，代表全局/系统级网络代理。
+	iconGlobe = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></svg>`)
 
 	// 左侧标题栏应用图标：默认 app.png，系统代理开启时由 syncAppIcons 换成 app_on.png。
 	appIconSource, _ = ui.DecodeImage(appIconBytes(48))
@@ -521,25 +523,25 @@ func (a *app) view() {
 		// 中间：Split 占满标题栏与状态栏之间的剩余高度。
 		// 侧栏宽度用信号保存，拖到 40 DIP 以下时钳到 200，避免三段按钮文字被挤成省略号。
 		ui.Split(a.F(&a.sidebarWidth), func() {
-			// 左列背景和右列一样走 pageBackground()：浅色是浅灰、深色是近黑，
-			// 这样两主题下都比卡片底色深一档，卡片能从底上凸显。
-			// 不能用 Palette.Surface——深色下它和 cardBackground() 取同一个 Surface，
-			// 左列会和卡片撞成一片（浅色下 Surface 与白卡片有区分，故此前没暴露）。
+			// 左列背景和右列、标题栏、状态栏一样走 shellBackground()：浅色统一 #eff4f9，
+			// 深色沿用 Palette.Background，卡片靠自身底色从页面上凸显。
 			// 侧栏卡片只建一次：选中态/数据用响应式属性与函数式文本更新，
 			// 不再整体重建，避免每秒轮询时点击瞬间节点被销毁造成点击丢失。
-			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pageBackground())).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(shellBackground())).Children(func() {
 				a.sidebarProxyModeCard()
 				a.sidebarSwitchCards()
 				a.sidebarSubscriptionCard()
 				a.sidebarProxyGroupCard()
-				a.sidebarTrafficChart()
 				a.sidebarNavCard("/group", iconGroup, tr("nav.group"), false)
 				a.sidebarNavCard("/rule", iconRule, tr("nav.rule"), false)
 				a.sidebarNavCard("/kernel", iconKernel, tr("nav.kernel"), false)
 				a.sidebarNavCard("/settings", iconSetting, tr("nav.settings"), true)
+				// 连接卡片固定在侧栏底部：弹性空格吸收剩余高度，卡片总高超窗口时压成 0。
+				ui.Box().Style(style.Grow(1), style.Height(1))
+				a.sidebarTrafficChart()
 			})
 		}, func() {
-			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pageBackground())).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(shellBackground())).Children(func() {
 				a.router.View(func(r *ui.Route) {
 					switch {
 					case r.Match("/overview"):
@@ -582,9 +584,8 @@ func (a *app) view() {
 		})
 
 		// 底部状态栏贯穿左右，仿 VS Code 风格：信息之间用细竖线分隔，
-		// 连接状态前带圆点（连通绿色、断开灰色）。顶部 1px 灰边、背景跟随主题。
-		ui.Row().Style(style.Width(style.Fill), style.Padding(6, 20, 6, 10), style.Align(style.Center), style.Background(style.Palette.Background), style.BorderColor(style.Palette.
-			Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+		// 连接状态前带圆点（连通绿色、断开灰色）。背景与四处统一，顶边已去掉。
+		ui.Row().Style(style.Width(style.Fill), style.Padding(6, 20, 6, 10), style.Align(style.Center), style.Background(shellBackground())).Children(func() {
 			// sep 画一根 1px 竖线，两侧留白，用作信息项之间的分隔。
 			sep := func() {
 				ui.Box().Style(style.Width(10))
@@ -594,10 +595,15 @@ func (a *app) view() {
 			// 版本号做成圆角按钮，点击跳到设置页并触发检查更新。
 			// ButtonBase 的 Label 只作无障碍名，文字要放进 Children 才会渲染。
 			versionBtn := ui.ButtonBase().Label(Version).Style(style.Padding(2, 7), style.Radius(999),
-				style.Background(style.Palette.Surface), style.Cursor(style.CursorPointer),
-				style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text)))
+				style.Background(style.LightDark(style.Hex("#f0f3f9"), style.Palette.Surface)),
+				style.BorderWidth(1), style.BorderColor(style.LightDark(style.Hex("#dee1e6"), style.Palette.Border)),
+				style.Cursor(style.CursorPointer),
+				style.Hover(
+					style.Background(style.LightDark(style.Hex("#e7e9ef"), style.Palette.SurfaceHover)),
+					style.BorderColor(style.LightDark(style.Hex("#d6d8de"), style.Palette.Border)),
+					style.TextColor(style.LightDark(style.Hex("#33333d"), style.Palette.Text))))
 			versionBtn.Children(func() {
-				ui.Text(Version).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				ui.Text(Version).Style(style.FontSize(12), style.TextColor(style.LightDark(style.Hex("#606573"), style.Palette.TextMuted)))
 				// 有新版本时在版本号右上角点亮一个蓝点。绝对定位不占布局；
 				// 背景/边框走函数式样式，跟随 updateDot 信号就地重绘，不重建状态栏。
 				// 描边和背景都跟随 updateDot：熄灭时整点透明，不留白圈。
@@ -650,9 +656,8 @@ func (a *app) view() {
 // titleBar 是贯穿左右的一整条标题栏：左侧应用名，整条可拖动、双击切换最大化，
 // 右上角是排序控件、圆形工具按钮和三个窗口按钮。
 func (a *app) titleBar() {
-	// 底部 1px 灰线和状态栏顶边保持一致，把标题栏和内容区分开。
-	bar := ui.Row().Style(style.Width(style.Fill), style.Height(40), style.Align(style.Center), style.BorderColor(style.Palette.
-		Border), style.BorderWidth(0, 0, 1, 0)).DragWindow()
+	// 背景与左右列、状态栏统一走 shellBackground()，底边已去掉。
+	bar := ui.Row().Style(style.Width(style.Fill), style.Height(40), style.Align(style.Center), style.Background(shellBackground())).DragWindow()
 
 	bar.OnWindowDoubleClick(func() { a.toggleMaximize() })
 	bar.Children(func() {
@@ -666,12 +671,12 @@ func (a *app) titleBar() {
 
 		ui.Box().Style(style.Grow(1), style.Height(40))
 
-		// 圆形工具按钮（浅灰圆底 + 深色图标），悬停加深。
+		// 圆形工具按钮（浅色 #fcfcfc 圆底 + 深色图标），悬停加深。
 		roundBtn := func(label string, icon *ui.SVG, fn func()) {
 			b := ui.ButtonBase().Label(label).Style(style.Width(28), style.Height(28), style.Align(style.Center),
 				style.Justify(style.Center), style.Radius(999), style.Cursor(style.CursorPointer),
-				style.Background(style.Palette.SurfaceHover),
-				style.Hover(style.Background(style.Palette.SurfacePressed)))
+				style.Background(themeRoundButtonBg),
+				style.Hover(style.Background(themeRoundButtonHoverBg)))
 			b.Children(func() {
 				ui.Icon(icon).Style(style.FontSize(13), style.TextColor(style.Palette.Text))
 			}).OnClick(fn)
@@ -725,7 +730,10 @@ func (a *app) titleBar() {
 		ui.Box().Style(style.Width(8))
 
 		// 窗口按钮：平时透明，悬停时最小化/最大化变灰、关闭变红。
-		winBtn := func(label string, icon *ui.SVG, fn func(), danger bool) {
+		// maximize 为 true 时登记为系统最大化按钮：MyGo 会在其上盖一层透明窗口
+		// 接管命中测试，让 Windows 11 悬停时能弹出贴靠布局（snap layouts）。
+		// 点击行为不变，仍由各自的 fn（a.maximize 等）处理。
+		winBtn := func(label string, icon *ui.SVG, fn func(), danger, maximize bool) {
 			bg := style.Transparent
 			hoverBg := style.Palette.SurfaceHover
 			fg := style.Palette.Text
@@ -735,7 +743,7 @@ func (a *app) titleBar() {
 			b := ui.ButtonBase().Label(label).Style(style.Width(46), style.Height(40), style.Align(style.Center),
 				style.Justify(style.Center), style.Cursor(style.CursorPointer),
 				style.Background(bg), style.Hover(style.Background(hoverBg)))
-			b.Children(func() {
+			el := b.Children(func() {
 				iconStyle := []style.Attr{style.FontSize(15), style.TextColor(fg)}
 				if danger {
 					// 红底上要用明确的白色叉；用 Hover 属性跟随按钮的悬停态。
@@ -743,31 +751,34 @@ func (a *app) titleBar() {
 				}
 				ui.Icon(icon).Style(iconStyle...)
 			}).OnClick(fn)
+			if maximize {
+				el.MaximizeButton()
+			}
 		}
-		winBtn(tr("win.minimize"), iconMinimize, func() { a.minimize() }, false)
+		winBtn(tr("win.minimize"), iconMinimize, func() { a.minimize() }, false, false)
 		ui.Dynamic(func() {
 			a.revs.bar.Get()
 			if a.windowMaximized() {
-				winBtn(tr("win.restore"), iconRestore, func() { a.restore() }, false)
+				winBtn(tr("win.restore"), iconRestore, func() { a.restore() }, false, false)
 			} else {
-				winBtn(tr("win.maximize"), iconMaximize, func() { a.maximize() }, false)
+				winBtn(tr("win.maximize"), iconMaximize, func() { a.maximize() }, false, true)
 			}
 		})
-		winBtn(tr("win.close"), iconClose, func() { a.closeWindow() }, true)
+		winBtn(tr("win.close"), iconClose, func() { a.closeWindow() }, true, false)
 	})
 }
 
 // softBorderTheme 基于当前主题做一份浅边框副本。
 // 只改 Border 颜色：MyGo 的 1px 边框是设备无关像素，在高 DPI 屏上会放大到 2 物理像素，
 // 换成更接近背景的灰能让线在视觉上变细，同时保留主题其余配色与明暗切换。
-// 深色 #303034 对背景 #18181b 亮约 24 阶，与浅色 #e8e8ec 对 #ffffff 的 23 阶一致；
-// 之前的 #3a3a40 是按旧背景 #27272a 调的，背景改深后线就显得过亮。
+// 深色 #303034 对背景 #18181b 亮约 24 阶；浅色 #dcdce0 比原 #e8e8ec 深一档，
+// 缓和 Split 分隔条 hover 时硬编码的 Accent 蓝与常态边框之间的反差。
 func softBorderTheme(t *ui.Theme) *ui.Theme {
 	copy := *t
 	if t.Dark {
-		copy.Border = style.Hex("#303034") // 对 #18181b 亮约 24 阶，与浅色对比度对齐
+		copy.Border = style.Hex("#303034") // 对 #18181b 亮约 24 阶
 	} else {
-		copy.Border = style.Hex("#e8e8ec") // 原 #d9d9de，接近白卡片 #ffffff
+		copy.Border = style.Hex("#dcdce0") // 比 #e8e8ec 深一档，缓和 hover 蓝的反差
 	}
 	return &copy
 }
@@ -776,18 +787,38 @@ func softBorderTheme(t *ui.Theme) *ui.Theme {
 // MyGo v1 的侧栏视图只构建一次，若在构建时捕获 ui.Theme，小太阳切换主题后
 // 卡片会停留在旧明暗；这些颜色由主题令牌在绘制时解析，不需要重建视图。
 var (
-	themePageBackground = style.LightDark(style.Palette.Surface, style.Palette.Background)
-	themeCardBackground = style.LightDark(style.Palette.Background, style.Palette.Surface)
-	themeNodeBackground = style.LightDark(style.Palette.Surface, style.Palette.Background)
-	themeSegmentPressed = style.LightDark(style.Palette.Background, style.Palette.SurfacePressed)
+	themeShellBackground = style.LightDark(style.Hex("#eff4f9"), style.Hex("#1a2129"))
+	themeCardBackground  = style.LightDark(style.Palette.Background, style.Palette.Surface)
+	themePaleCardBg      = style.LightDark(style.Hex("#f9f9f9"), style.Palette.Surface)
+	themeNodeBackground  = style.LightDark(style.Palette.Surface, style.Palette.Background)
+	themeCardBorder      = style.LightDark(style.Hex("#e6e6e6"), style.Palette.Border)
+	// 小圆按钮常态背景：浅色统一 #fcfcfc，深色沿用各自原色保持可读。
+	// 有底的圆按钮（标题栏工具、订阅卡）深色仍是 SurfaceHover；
+	// 原本透明的角标按钮（代理卡、规则行）深色仍透明。
+	themeRoundButtonBg = style.LightDark(style.Hex("#fcfcfc"), style.Palette.SurfaceHover)
+	themeGhostButtonBg = style.LightDark(style.Hex("#fcfcfc"), style.Transparent)
+	// 小圆按钮 hover 背景：浅色统一 #f5f7f9（比原来的灰更淡），深色沿用各自原色。
+	// 有底的圆按钮（标题栏工具、订阅卡）深色仍是 SurfacePressed；
+	// 原本透明的角标按钮（代理卡、规则行）深色仍是 SurfaceHover。
+	themeRoundButtonHoverBg = style.LightDark(style.Hex("#f5f7f9"), style.Palette.SurfacePressed)
+	themeGhostButtonHoverBg = style.LightDark(style.Hex("#f5f7f9"), style.Palette.SurfaceHover)
+	// 侧栏底部连接卡片：固定选中态外观——浅 #fcfcfc / 深 #242b33 底，不随 hover/选中变化。
+	themeConnectionCardBg = style.LightDark(style.Hex("#fcfcfc"), style.Hex("#242b33"))
 )
 
-// pageBackground 是右侧内容区背景：浅色用 #f4f4f5（主题 Surface），
-// 深色保持深色主题的底色，避免卡片比页面还暗。
-func pageBackground() style.Color { return themePageBackground }
+// shellBackground 是标题栏、状态栏、左右内容区共用的背景：
+// 浅色 #eff4f9、深色 #1a2129，四处同色避免明暗切换时出现色块断层。
+func shellBackground() style.Color { return themeShellBackground }
 
 // cardBackground 是卡片背景：浅色用纯白，深色沿用主题 Surface。
 func cardBackground() style.Color { return themeCardBackground }
+
+// paleCardBackground 是右侧页面卡片的统一背景：浅色 #f9f9f9（比纯白略灰），
+// 深色沿用主题 Surface 保持可读。全站右侧卡片（总览/规则/内核/tun/代理/连接/设置/订阅/代理组）统一用它。
+func paleCardBackground() style.Color { return themePaleCardBg }
+
+// cardBorder 是卡片 1px 边框色：浅色 #e6e6e6，深色沿用主题 Border（避免浅灰在深色下发亮）。
+func cardBorder() style.Color { return themeCardBorder }
 
 // simplePage 是设置页等尚未实现页面的占位内容。
 func simplePage(title, desc string) {

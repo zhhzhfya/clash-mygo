@@ -18,11 +18,27 @@ func cardWithAction(title string, action func(), body func()) {
 }
 
 // cardWithActionPad 是卡片的通用实现，padding 由调用方指定。
-// 用于需要和其它卡片（如代理分组卡片）对齐内边距的场景。
+// 背景用 paleCardBackground()：浅色 #f9f9f9（全站右侧卡片统一），深色沿用 Surface。
 func cardWithActionPad(title string, action func(), body func(), pad s.Attr) {
+	cardWithActionPadBg(title, action, body, pad, paleCardBackground())
+}
+
+// paleCard 是与 card 同构的卡片，仅背景色走 paleCardBackground()（浅色 #f9f9f9）。
+func paleCard(title string, body func()) {
+	paleCardWithActionPad(title, nil, body, s.Padding(10, 16, 16, 16))
+}
+
+// paleCardWithActionPad 同 cardWithActionPad，但背景用 paleCardBackground()。
+func paleCardWithActionPad(title string, action func(), body func(), pad s.Attr) {
+	cardWithActionPadBg(title, action, body, pad, paleCardBackground())
+}
+
+// cardWithActionPadBg 是 cardWithActionPad / paleCardWithActionPad 的共享实现，背景色由调用方传入。
+func cardWithActionPadBg(title string, action func(), body func(), pad s.Attr, bg s.Color) {
 	c := ui.Current()
 	t := c.Theme()
-	ui.Column().Style(s.Gap(12), pad, s.Background(cardBackground()), s.Radius(t.Radius+4)).Children(func() {
+	ui.Column().Style(s.Gap(12), pad, s.Background(bg), s.Radius(t.Radius+4),
+		s.BorderWidth(1), s.BorderColor(cardBorder())).Children(func() {
 		if action == nil {
 			ui.Text(title).Style(s.TextColor(s.Palette.Accent))
 		} else {

@@ -31,11 +31,12 @@ func (a *app) sidebarTrafficChart() {
 	// ButtonBase 是横向 Row，内部再套一个 Column，保持标题在上、曲线在下。
 	// 不包 ui.Dynamic：节点只建一次，连接数/流量用函数式文本 + Draw 重绘更新，
 	// 避免每秒 ticker 重建节点导致点击丢失。选中态用响应式属性跟随路由。
-	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 8, 0, 8)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 8, 8, 8)).Children(func() {
+		// 连接卡片固定在侧栏底部：背景固定 #fcfcfc（深 #242b33），不参与 hover 三态；
+		// 边框常驻 1px #e9e9e9，选中时额外画左侧蓝条。
 		card := ui.ButtonBase().Label("/connections").Style(s.Width(s.Fill), s.Height(92), s.Padding(10, 10, 10, 10),
-			s.Radius(sidebarCardRadius), s.Cursor(s.CursorPointer), s.Background(a.navBg("/connections")),
-			sidebarCardHoverStyle())
-		sidebarSelectedBar(a, card, "/connections")
+			s.Radius(sidebarCardRadius), s.Cursor(s.CursorPointer), s.Background(themeConnectionCardBg))
+		sidebarFixedCardDecor(a, card, "/connections")
 		card.Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(6)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
