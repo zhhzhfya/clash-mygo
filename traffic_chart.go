@@ -40,7 +40,7 @@ func (a *app) sidebarTrafficChart() {
 		card.Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(6)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Text(tr("nav.connections")).Style(s.FontSize(11),
+					ui.Text(a.trLive("nav.connections")).Style(s.FontSize(11),
 						s.TextColor(a.navTextColor("/connections", s.Palette.TextMuted)))
 					// 活动连接数徽标：函数式文本跟随 stats 信号，数量变化立即更新。
 					countText := func() string {

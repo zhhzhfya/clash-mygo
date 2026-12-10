@@ -33,12 +33,12 @@ func (a *app) sidebarSubscriptionCard() {
 			fg := a.navTextColor("/subscription", s.Palette.Text)
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Icon(iconSub).Style(s.FontSize(14), s.TextColor(fg))
-				ui.Text(tr("nav.subscription")).Style(s.FontSize(12), s.TextColor(fg))
+				ui.Text(a.trLive("nav.subscription")).Style(s.FontSize(13), s.TextColor(fg))
 				ui.Box().Style(s.Grow(1), s.Height(1))
 				ui.Text(func() string {
 					a.revs.bar.Get()
 					return profileDisplayName(activeName())
-				}).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(fg))
+				}).Style(s.FontSize(13), s.SingleLine(true), s.TextColor(fg))
 			})
 		})
 	})

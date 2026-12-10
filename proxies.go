@@ -46,8 +46,9 @@ func (a *app) proxyPage() {
 	})
 }
 
-// nodeCardBackground 是节点卡片的常规底色：浅色用浅灰 Palette.Surface（分组容器是 #f9f9f9，
-// 必须有色差才能区分）；深色用更深的 Palette.Background（分组容器是 Palette.Surface）。
+// nodeCardBackground 是节点卡片的常规底色：浅色用浅灰 #f4f4f5（分组容器是 #f9f9f9，
+// 必须有色差才能区分；softBorderTheme 后来把 Palette.Surface 全局改近白了，故这里不再借它）；
+// 深色用更深的 Palette.Background（分组容器是 Palette.Surface）。
 // 用主题令牌而不是捕获的 ui.Theme，切换深浅色时无需重建节点即可变色。
 func nodeCardBackground() s.Color { return themeNodeBackground }
 
@@ -438,7 +439,7 @@ func (a *app) proxyGroupCardContent(group proxyGroup, t *ui.Theme) {
 		// 搜索按钮就在原位变成输入框，不额外占用一行。
 		if a.groupSearchOpen[group.Name] {
 			keySig := a.groupSearchSignal(group.Name)
-			ui.Row().Style(s.Width(170), s.Height(26), s.Align(s.Center), s.Gap(4), s.Background(s.Palette.SurfaceHover),
+			ui.Row().Style(s.Width(170), s.Height(26), s.Align(s.Center), s.Gap(4), s.Background(themeSearchBarBg),
 				s.Radius(999), s.Padding(0, 0, 0, 8)).Children(func() {
 				ui.TextInput(keySig).Placeholder(tr("proxy.group.searchHint")).Label(tr("proxy.group.searchHint")).
 					Style(s.FontSize(12), s.Background(s.Transparent),

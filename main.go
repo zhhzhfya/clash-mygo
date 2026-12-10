@@ -535,10 +535,10 @@ func (a *app) view() {
 				a.sidebarSwitchCards()
 				a.sidebarSubscriptionCard()
 				a.sidebarProxyGroupCard()
-				a.sidebarNavCard("/group", iconGroup, tr("nav.group"), false)
-				a.sidebarNavCard("/rule", iconRule, tr("nav.rule"), false)
-				a.sidebarNavCard("/kernel", iconKernel, tr("nav.kernel"), false)
-				a.sidebarNavCard("/settings", iconSetting, tr("nav.settings"), true)
+				a.sidebarNavCard("/group", iconGroup, "nav.group", false)
+				a.sidebarNavCard("/rule", iconRule, "nav.rule", false)
+				a.sidebarNavCard("/kernel", iconKernel, "nav.kernel", false)
+				a.sidebarNavCard("/settings", iconSetting, "nav.settings", true)
 				// 连接卡片固定在侧栏底部：弹性空格吸收剩余高度，卡片总高超窗口时压成 0。
 				ui.Box().Style(style.Grow(1), style.Height(1))
 				a.sidebarTrafficChart()
@@ -714,7 +714,7 @@ func (a *app) titleBar() {
 				a.proxySort = sortSig.Peek()
 				// 只重排各组的列表，GridView 按 key 移动卡片，不重建页面。
 				a.refreshAllGroupItems()
-			}, false, tr("proxy.sort.name"), tr("proxy.sort.delay"), tr("proxy.sort.download"))
+			}, false, a.trLive("proxy.sort.name"), a.trLive("proxy.sort.delay"), a.trLive("proxy.sort.download"))
 			sortParts.Group.Style(style.FontSize(12)).Label(tr("win.sortBy"))
 			ui.Box().Style(style.Width(10))
 		})
@@ -771,17 +771,22 @@ func (a *app) titleBar() {
 	})
 }
 
-// softBorderTheme 基于当前主题做一份浅边框副本。
-// 只改 Border 颜色：MyGo 的 1px 边框是设备无关像素，在高 DPI 屏上会放大到 2 物理像素，
-// 换成更接近背景的灰能让线在视觉上变细，同时保留主题其余配色与明暗切换。
-// 深色 #303034 对背景 #18181b 亮约 24 阶；浅色 #dcdce0 比原 #e8e8ec 深一档，
-// 缓和 Split 分隔条 hover 时硬编码的 Accent 蓝与常态边框之间的反差。
+// softBorderTheme 基于当前主题做一份副本，调整两处：
+//   - Border：MyGo 的 1px 边框是设备无关像素，在高 DPI 屏上会放大到 2 物理像素，
+//     换成更接近背景的灰能让线在视觉上变细；浅色 #dcdce0 比原 #e8e8ec 深一档，
+//     也缓和 Split 分隔条 hover 时硬编码的 Accent 蓝与常态边框的反差。
+//   - Surface（仅浅色）：MyGo 的输入框/文本域/下拉框/普通按钮底色都取 Palette.Surface，
+//     原 #f4f4f5 偏灰；改成近白 #fcfcfc 与白底页面协调。深色保持原值不动。
+//
+// 其余配色与明暗切换全部保留。注意订阅档案卡的浅灰底原本也借 Palette.Surface，
+// 已改为硬编码 #f4f4f5 不随之变白（否则在白容器里"消失"），见 themeNodeBackground。
 func softBorderTheme(t *ui.Theme) *ui.Theme {
 	copy := *t
 	if t.Dark {
 		copy.Border = style.Hex("#303034") // 对 #18181b 亮约 24 阶
 	} else {
-		copy.Border = style.Hex("#dcdce0") // 比 #e8e8ec 深一档，缓和 hover 蓝的反差
+		copy.Border = style.Hex("#dcdce0")  // 比 #e8e8ec 深一档，缓和 hover 蓝的反差
+		copy.Surface = style.Hex("#fcfcfc") // 输入框/下拉框/按钮底色：接近白底
 	}
 	return &copy
 }
@@ -793,8 +798,13 @@ var (
 	themeShellBackground = style.LightDark(style.Hex("#eff4f9"), style.Hex("#1a2129"))
 	themeCardBackground  = style.LightDark(style.Palette.Background, style.Palette.Surface)
 	themePaleCardBg      = style.LightDark(style.Hex("#f9f9f9"), style.Palette.Surface)
-	themeNodeBackground  = style.LightDark(style.Palette.Surface, style.Palette.Background)
-	themeCardBorder      = style.LightDark(style.Hex("#e6e6e6"), style.Palette.Border)
+	// 订阅档案卡/节点卡常规底色：浅色硬编码 #f4f4f5 保持浅灰——因为 softBorderTheme
+	// 把 Palette.Surface 全局改成近白了，不能再用它当卡片底，否则白底贴白容器会消失。
+	themeNodeBackground = style.LightDark(style.Hex("#f4f4f5"), style.Palette.Background)
+	// 搜索胶囊条（规则页筛选框、代理组搜索框）底色：原本借 SurfaceHover 显灰，
+	// 为和近白输入框协调，浅色改 #fcfcfc，深色维持 SurfaceHover 不动。
+	themeSearchBarBg = style.LightDark(style.Hex("#fcfcfc"), style.Palette.SurfaceHover)
+	themeCardBorder  = style.LightDark(style.Hex("#e6e6e6"), style.Palette.Border)
 	// 代理节点卡：按参考图——常态 #f8f9fc 底 + 1px #d5d6d8 边框，
 	// 选中 #dae8f5 底 + 1px #0067c0 边框；深色沿用原令牌保持可读。
 	themeProxyNodeBg         = style.LightDark(style.Hex("#f8f9fc"), style.Palette.Background)

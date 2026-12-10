@@ -110,7 +110,7 @@ func (a *app) ruleListSection(t *ui.Theme) {
 
 		// 搜索框 + 分页合成一行：胶囊搜索框（输入框 138px）→ 页/条数 → 上一页 → 下一页。
 		ui.Row().Style(s.Height(30), s.Align(s.Center), s.Gap(8), s.Padding(0, 0, 8, 0)).Children(func() {
-			ui.Row().Style(s.Height(30), s.Align(s.Center), s.Gap(4), s.Background(s.Palette.SurfaceHover),
+			ui.Row().Style(s.Height(30), s.Align(s.Center), s.Gap(4), s.Background(themeSearchBarBg),
 				s.Radius(999), s.Padding(0, 10, 0, 10)).Children(func() {
 				ui.Icon(iconSearch).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 				a.input(&a.ruleFilter).Placeholder(tr("rule.filter")).Style(s.FontSize(12), s.Background(s.Transparent),

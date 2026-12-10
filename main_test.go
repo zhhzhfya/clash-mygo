@@ -19,6 +19,38 @@ func TestStartupUpdateCheckDelay(t *testing.T) {
 	}
 }
 
+// 侧栏卡片只构建一次（避免轮询重建导致点击丢失），文案必须函数化跟随语言切换。
+// 中文启动后切到英文，侧栏的分组/规则/内核/设置/订阅/连接/代理模式都应变英文。
+func TestSidebarTextFollowsLanguage(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{
+		router:       ui.NewRouter("/proxy"),
+		sidebarWidth: 250,
+		language:     languageOptions[0],
+	}
+	tt := ui.NewTester(a.view, 1000, 760)
+	tt.Frame()
+	// 先确认中文态。
+	for _, s := range []string{"分组", "规则", "内核", "设置", "订阅", "连接"} {
+		if !tt.HasText(s) {
+			t.Fatalf("initial Chinese UI missing %q, texts %q", s, tt.Texts())
+		}
+	}
+	// 切英文并 bumpAll（语言下拉回调所做的）。
+	currentLang = langEnglish
+	a.language = languageOptions[1]
+	a.bumpAll()
+	tt.Frame()
+	for _, s := range []string{"Groups", "Rules", "Kernel", "Settings", "Subscriptions", "Connections", "Rule", "Global", "Direct"} {
+		if !tt.HasText(s) {
+			t.Errorf("after switching to English, missing %q, texts %q", s, tt.Texts())
+		}
+	}
+}
+
 // 边框覆盖只改 Border，且浅/深两套色都比 MyGo 默认色更接近各自背景。
 func TestSoftBorderTheme(t *testing.T) {
 	base := ui.LightTheme()
@@ -29,10 +61,14 @@ func TestSoftBorderTheme(t *testing.T) {
 	if want := style.Hex("#dcdce0"); got.Border != want {
 		t.Errorf("light border = %v, want %v", got.Border, want)
 	}
-	if got.Background != base.Background || got.Text != base.Text || got.Dark != base.Dark {
-		t.Error("softBorderTheme changed fields other than Border")
+	// 输入框/下拉框/普通按钮底色：浅色 #f4f4f5 → 近白 #fcfcfc。
+	if want := style.Hex("#fcfcfc"); got.Surface != want {
+		t.Errorf("light surface = %v, want %v", got.Surface, want)
 	}
-	if base.Border != style.Hex("#d9d9de") {
+	if got.Background != base.Background || got.Text != base.Text || got.Dark != base.Dark {
+		t.Error("softBorderTheme changed fields other than Border and Surface")
+	}
+	if base.Border != style.Hex("#d9d9de") || base.Surface != style.Hex("#f4f4f5") {
 		t.Error("base theme mutated")
 	}
 
@@ -41,8 +77,23 @@ func TestSoftBorderTheme(t *testing.T) {
 	if want := style.Hex("#303034"); dark.Border != want {
 		t.Errorf("dark border = %v, want %v", dark.Border, want)
 	}
+	// 深色 Surface 不动，输入框在深色下仍是原来的深灰。
+	if dark.Surface != darkBase.Surface {
+		t.Errorf("dark surface changed: got %v, want %v", dark.Surface, darkBase.Surface)
+	}
 	if !dark.Dark {
 		t.Error("dark theme lost Dark flag")
+	}
+}
+
+// 订阅档案卡/节点卡浅灰底不跟随 Palette.Surface 变白，需在白容器里保持色差。
+func TestNodeCardBackgroundStaysGray(t *testing.T) {
+	if got, want := nodeCardBackground(), style.LightDark(style.Hex("#f4f4f5"), style.Palette.Background); got != want {
+		t.Errorf("nodeCardBackground = %v, want %v", got, want)
+	}
+	// 搜索胶囊条浅色也改近白，深色仍是 SurfaceHover。
+	if got, want := themeSearchBarBg, style.LightDark(style.Hex("#fcfcfc"), style.Palette.SurfaceHover); got != want {
+		t.Errorf("themeSearchBarBg = %v, want %v", got, want)
 	}
 }
 
@@ -67,16 +118,22 @@ func TestPaleCardBackground(t *testing.T) {
 	}
 }
 
-// 侧栏小卡片三态配色：hover 浅 #e6eaef / 深 #242b33；
-// 选中浅 #fcfcfc / 深 #242b33；边框浅 #e9e9e9 / 深主题 Border。
+// 侧栏小卡片三态配色：hover 浅 #e6eaef / 深 #272f35；
+// 选中浅 #fcfcfc / 深 #272f35；选中边框浅 #e9e9e9 / 深 #373e43（1 物理像素）。
 func TestSidebarCardPalette(t *testing.T) {
-	wantHover := style.LightDark(style.Hex("#e6eaef"), style.Hex("#242b33"))
+	wantHover := style.LightDark(style.Hex("#e6eaef"), style.Hex("#272f35"))
 	if got := hoverCardBackground; got != wantHover {
 		t.Errorf("hover background = %v, want %v", got, wantHover)
 	}
-	wantSelected := style.LightDark(style.Hex("#fcfcfc"), style.Hex("#242b33"))
+	wantSelected := style.LightDark(style.Hex("#fcfcfc"), style.Hex("#272f35"))
 	if got := sidebarCardNavStyle(true, false); got != wantSelected {
 		t.Errorf("selected background = %v, want %v", got, wantSelected)
+	}
+	if got := sidebarDarkCardBg; got != (style.Hex("#272f35")) {
+		t.Errorf("dark card bg = %v, want #272f35", got)
+	}
+	if got := sidebarDarkCardBorder; got != (style.Hex("#373e43")) {
+		t.Errorf("dark card border = %v, want #373e43", got)
 	}
 	if got := sidebarCardNavStyle(false, false); got != (style.Color{}) {
 		t.Errorf("unselected background = %v, want transparent", got)
@@ -136,10 +193,10 @@ func TestSmallRoundButtonPalette(t *testing.T) {
 	}
 }
 
-// 分段控件配色对齐主题选择器：track 浅 #f7fafc、未选中段 #fbfcfd + 灰字 #5b5f6d、
-// 选中段白底 + 1px #e8e9eb 边框（去掉阴影）；深色沿用主题令牌。
+// 分段控件配色对齐参考图：track 与未选中段同浅 #fbfcfd + 灰字 #5b5f6d，
+// 选中段凸起白按钮（白底 + #dddddf 边框 + 近黑字 #1f2026 + 轻阴影），外围框 #e8e9eb；深色沿用主题令牌。
 func TestSegmentPalette(t *testing.T) {
-	wantTrack := style.LightDark(style.Hex("#f7fafc"), style.Palette.Surface)
+	wantTrack := style.LightDark(style.Hex("#fbfcfd"), style.Palette.Surface)
 	if segmentTrackBg != wantTrack {
 		t.Errorf("segmentTrackBg = %v, want %v", segmentTrackBg, wantTrack)
 	}
@@ -158,6 +215,14 @@ func TestSegmentPalette(t *testing.T) {
 	wantLine := style.LightDark(style.Hex("#e8e9eb"), style.Palette.Border)
 	if segmentCheckedLine != wantLine {
 		t.Errorf("segmentCheckedLine = %v, want %v", segmentCheckedLine, wantLine)
+	}
+	wantCheckedText := style.LightDark(style.Hex("#1f2026"), style.Palette.Text)
+	if segmentCheckedText != wantCheckedText {
+		t.Errorf("segmentCheckedText = %v, want %v", segmentCheckedText, wantCheckedText)
+	}
+	wantBtnLine := style.LightDark(style.Hex("#dddddf"), style.Palette.Border)
+	if segmentCheckedBtnLine != wantBtnLine {
+		t.Errorf("segmentCheckedBtnLine = %v, want %v", segmentCheckedBtnLine, wantBtnLine)
 	}
 }
 

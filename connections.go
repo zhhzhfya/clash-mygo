@@ -162,7 +162,10 @@ func (a *app) connectionsContent() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 			active := len(a.connections)
 			closed := len(a.closedConnections)
-			labels := []string{trf("conn.tab.active", active), trf("conn.tab.closed", closed)}
+			labels := []func() string{
+				func() string { return trf("conn.tab.active", active) },
+				func() string { return trf("conn.tab.closed", closed) },
+			}
 			tabSig := a.I(&a.connTab)
 			parts := segmentedWithPointer(tabSig, func() {
 				// 同标题栏排序控件：Signal 的新值要写回字段，

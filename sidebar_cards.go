@@ -29,6 +29,16 @@ func (a *app) navTextColor(route string, normal s.Color) func() s.Color {
 	return func() s.Color { return sidebarNavTextColor(a.sidebarActive(route), normal) }
 }
 
+// trLive 返回函数式文案：先读 bar 信号建立跟踪，再读 currentLang。
+// 侧栏卡片只构建一次（避免轮询重建导致点击丢失），静态 tr() 在切换语言后
+// 不会重算；语言切换走 bumpAll() 会 bump bar，函数式文本便随之更新。
+func (a *app) trLive(key string) func() string {
+	return func() string {
+		a.revs.bar.Get()
+		return tr(key)
+	}
+}
+
 // sidebarCardRadius 是侧栏小卡片的圆角半径。选中蓝条要按这个半径上下缩进，
 // 否则会从卡片圆角外侧露出来，看起来像上下各多了一截。
 const sidebarCardRadius = 10
@@ -40,13 +50,20 @@ const sidebarSelectedBarPixels = 4
 // sidebarCardBorderPixels 是选中卡片边框的物理像素宽度（恒定 1 物理像素）。
 const sidebarCardBorderPixels = 1
 
+// 深色主题下侧栏小卡片的选中/hover 配色：卡片底 #272f35、选中边框 #373e43（1px）。
+// 浅色不动（选中底 #fcfcfc、hover 底 #e6eaef、选中边框 #e9e9e9）。
+var (
+	sidebarDarkCardBg     = s.Hex("#272f35")
+	sidebarDarkCardBorder = s.Hex("#373e43")
+)
+
 // sidebarCardNavStyle 返回导航小卡片在给定选中/hover 状态下的背景色：
-// 选中优先——浅 #fcfcfc / 深 #242b33，hover 也不改变（保持白色不动）；
-// 未选中时 hover 浅 #e6eaef / 深 #242b33，常态透明露出左列背景。
-// 选中标识仍由左侧 2px 蓝色直角条 + 蓝色文字/图标承担。
+// 选中优先——浅 #fcfcfc / 深 #272f35，hover 也不改变（保持白色不动）；
+// 未选中时 hover 浅 #e6eaef / 深 #272f35，常态透明露出左列背景。
+// 选中标识仍由左侧蓝色直角条 + 蓝色文字/图标承担。
 func sidebarCardNavStyle(selected, hovered bool) s.Color {
 	if selected {
-		return s.LightDark(s.Hex("#fcfcfc"), s.Hex("#242b33"))
+		return s.LightDark(s.Hex("#fcfcfc"), sidebarDarkCardBg)
 	}
 	if hovered {
 		return hoverCardBackground
@@ -70,9 +87,9 @@ func sidebarSelectedDecor(a *app, card ui.Element, route string) {
 		if scale <= 0 {
 			return
 		}
-		// 圆角边框：浅 #e9e9e9，深色沿用主题 Border，恒定 1 物理像素。
+		// 圆角边框：浅 #e9e9e9 / 深 #373e43，恒定 1 物理像素。
 		borderW := float32(sidebarCardBorderPixels) / scale
-		p.Border(r, s.LightDark(s.Hex("#e9e9e9"), s.Palette.Border), borderW, sidebarCardRadius)
+		p.Border(r, s.LightDark(s.Hex("#e9e9e9"), sidebarDarkCardBorder), borderW, sidebarCardRadius)
 		// 左侧直角蓝条，上下各缩进一个圆角半径。
 		inset := float32(sidebarCardRadius)
 		h := r.H - 2*inset
@@ -116,18 +133,22 @@ func (a *app) navBgWithHover(route string, hover *ui.Signal[bool]) func() s.Colo
 	return func() s.Color { return sidebarCardNavStyle(a.sidebarActive(route), hover.Get()) }
 }
 
-// hoverCardBackground 是未选中卡片 hover 底色：浅色 #e6eaef、深色 #242b33。
-var hoverCardBackground = s.LightDark(s.Hex("#e6eaef"), s.Hex("#242b33"))
+// hoverCardBackground 是未选中卡片 hover 底色：浅色 #e6eaef、深色 #272f35。
+var hoverCardBackground = s.LightDark(s.Hex("#e6eaef"), sidebarDarkCardBg)
 
 // 分段控件配色，对齐设置页主题选择器（跟随系统/浅色/深色）的外观：
-// track 浅 #f7fafc / 深沿用 Surface；未选中段浅 #fbfcfd / 深沿用 Surface，文字浅 #5b5f6d；
-// 选中段浅白底 + 1px #e8e9eb 边框（去掉原来的阴影）/ 深沿用 SurfacePressed + 主题 Border。
+// 分段控件配色（对齐参考图）：track 与未选中段同为浅 #fbfcfd / 深沿用 Surface，
+// 未选中文字浅 #5b5f6d；选中段是凸起白按钮——浅白底 + 1px #dddddf 边框 + 轻阴影 +
+// 近黑文字 #1f2026，深色沿用 SurfacePressed/主题色。外围大框浅 #e8e9eb / 深主题 Border。
 var (
-	segmentTrackBg     = s.LightDark(s.Hex("#f7fafc"), s.Palette.Surface)
-	segmentIdleBg      = s.LightDark(s.Hex("#fbfcfd"), s.Palette.Surface)
-	segmentIdleText    = s.LightDark(s.Hex("#5b5f6d"), s.Palette.Text)
-	segmentCheckedBg   = s.LightDark(s.Hex("#ffffff"), s.Palette.SurfacePressed)
-	segmentCheckedLine = s.LightDark(s.Hex("#e8e9eb"), s.Palette.Border)
+	segmentTrackBg        = s.LightDark(s.Hex("#fbfcfd"), s.Palette.Surface)
+	segmentIdleBg         = s.LightDark(s.Hex("#fbfcfd"), s.Palette.Surface)
+	segmentIdleText       = s.LightDark(s.Hex("#5b5f6d"), s.Palette.Text)
+	segmentCheckedBg      = s.LightDark(s.Hex("#ffffff"), s.Palette.SurfacePressed)
+	segmentCheckedText    = s.LightDark(s.Hex("#1f2026"), s.Palette.Text)
+	segmentCheckedLine    = s.LightDark(s.Hex("#e8e9eb"), s.Palette.Border) // 外围大框
+	segmentCheckedBtnLine = s.LightDark(s.Hex("#dddddf"), s.Palette.Border) // 选中段凸起边框
+	segmentCheckedShadow  = s.LightDark(s.RGBA(0, 0, 0, 0.12), s.RGBA(255, 255, 255, 0.10))
 )
 
 // 侧栏列表卡选中态的文字/图标色：浅色用近黑 #232429（用户指定），
@@ -153,41 +174,75 @@ func sidebarCard(fn func()) {
 // 内置 Segmented 的 segment 是 clickable radio，MyGo 的光标逻辑在遍历 hover 栈时
 // 遇到 clickable 且没设 cursor 的节点就 break，不会继承 Track 上的 Cursor，
 // 所以只能自己用 SegmentedBase 逐个建 segment。外观对齐主题选择器：
-// track 浅 #f7fafc；未选中段浅 #fbfcfd 底 + 灰字 #5b5f6d；
-// 选中段浅白底 + 1px #e8e9eb 边框（不用阴影），深色两套沿用主题令牌。
-func segmentedWithPointer(selected *ui.Signal[int], onChange func(), fill bool, labels ...string) *ui.SegmentedParts {
+// 对齐参考图（跟随系统/浅色/深色）：track 与未选中段同色浅 #fbfcfd，外围 1 物理像素框 #e8e9eb；
+// 选中段是凸起白按钮（白底 + #dddddf 边框 + 轻阴影 + 近黑字），深色沿用主题令牌。
+// labels 是函数式文案：侧栏分段在切语言时要能重算（传 a.trLive(key)）。
+func segmentedWithPointer(selected *ui.Signal[int], onChange func(), fill bool, labels ...func() string) *ui.SegmentedParts {
 	c := ui.Current()
 	t := c.Theme()
 	parts := ui.SegmentedBase(selected)
 	track := parts.Group
+	// track 四周留白 t.Space(0.5)=2px；段间 gap 同为 0.5=2px。
 	trackStyle := []s.Attr{s.Align(s.Stretch), s.Padding(t.Space(0.5)), s.Gap(t.Space(0.5)),
 		s.Radius(t.Radius), s.Background(segmentTrackBg)}
 	if fill {
 		trackStyle = append(trackStyle, s.Width(s.Fill))
 	}
 	track.Style(trackStyle...)
+	// 边框画在整个分段控件外围（不是每个 item）：1 物理像素，任何缩放下都是细线。
+	track.Draw(func(p *ui.Painter, r ui.Rect) {
+		scale := p.Scale()
+		if scale <= 0 {
+			return
+		}
+		p.Border(r, segmentCheckedLine, float32(1)/scale, t.Radius)
+	})
 	// segment 必须在 Group.Children 里创建，才会挂到 Group 上横向排列。
+	segRadius := max(t.Radius-t.Space(0.5), 0)
+	segs := make([]ui.Element, 0, len(labels))
 	track.Children(func() {
-		for _, label := range labels {
+		for i, label := range labels {
 			seg := parts.Segment()
+			segs = append(segs, seg)
 			attrs := []s.Attr{
-				s.Padding(t.Space(1), t.Space(3)), s.Radius(max(t.Radius-t.Space(0.5), 0)),
+				s.Padding(t.Space(1), t.Space(3)), s.Radius(segRadius),
+				s.Align(s.Center), s.Justify(s.Center), // 文字在段内水平垂直居中
 				s.Background(segmentIdleBg), s.TextColor(segmentIdleText), s.Cursor(s.CursorPointer),
 				s.Hover(s.Background(s.Palette.SurfaceHover)),
 				// 用 v1 的 state style 跟随信号，而不是构建时 Peek 一次写死：
 				// 否则点击后信号变了，高亮仍留在旧段上，看起来“点不动”。
-				s.Checked(s.Background(segmentCheckedBg),
-					s.BorderWidth(1), s.BorderColor(segmentCheckedLine),
-					s.TextColor(s.Palette.Text)),
+				// 选中段是凸起白按钮：白底 + 轻阴影 + 近黑文字（对齐参考图）。
+				// 边框不用 s.BorderWidth(1)——它按 DIP 画，缩放下会被放大成 2px；
+				// 改在下面的 Draw 里画 1 物理像素。
+				s.Checked(s.Background(segmentCheckedBg), s.TextColor(segmentCheckedText),
+					s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: segmentCheckedShadow})),
 			}
 			if fill {
 				// 等价于 ChoiceElement.FillEqually：段宽从 0 起 Grow 等分父容器。
 				attrs = append(attrs, s.Width(0), s.Grow(1), s.MaxLines(1))
 			}
 			seg.Style(attrs...)
+			// 选中段的 1 物理像素边框：读信号动态判断，任何缩放下都是细线。
+			idx := i
+			seg.Draw(func(p *ui.Painter, r ui.Rect) {
+				if selected.Get() != idx {
+					return
+				}
+				scale := p.Scale()
+				if scale <= 0 {
+					return
+				}
+				p.Border(r, segmentCheckedBtnLine, float32(1)/scale, segRadius)
+			})
 			seg.Children(func() {
 				ui.Text(label).Style(s.SingleLine(true))
 			})
+		}
+	})
+	// 选中段切换时，两个段的 Draw 都要重画（一个画上边框、一个擦掉）。
+	ui.Watch(func() int { return selected.Get() }, func(_, _ int) {
+		for _, seg := range segs {
+			seg.Repaint()
 		}
 	})
 	// v1 的 choiceBase.choose 用 setByUser(cb.row.id, ...) 触发回调，
@@ -200,8 +255,9 @@ func segmentedWithPointer(selected *ui.Signal[int], onChange func(), fill bool, 
 }
 
 // sidebarNavCard 是侧栏底部的导航小卡片：图标 + 文字，小手光标，点击跳到对应路由。
+// labelKey 是翻译键（不是已翻译的文案），内部用函数式文本，切换语言时自动更新。
 // last 为 true 时底部留 8px，作为侧栏最后一张卡片的留白。
-func (a *app) sidebarNavCard(id string, icon *ui.SVG, label string, last bool) {
+func (a *app) sidebarNavCard(id string, icon *ui.SVG, labelKey string, last bool) {
 	bottom := float32(0)
 	if last {
 		bottom = 8
@@ -220,7 +276,7 @@ func (a *app) sidebarNavCard(id string, icon *ui.SVG, label string, last bool) {
 		row.Children(func() {
 			fg := a.navTextColor(id, s.Palette.Text)
 			ui.Icon(icon).Style(s.FontSize(16), s.TextColor(fg))
-			ui.Text(label).Style(s.TextColor(fg))
+			ui.Text(a.trLive(labelKey)).Style(s.TextColor(fg))
 		})
 	})
 }
@@ -242,7 +298,7 @@ func (a *app) sidebarProxyGroupCard() {
 		card.Children(func() {
 			fg := a.navTextColor("/proxy", s.Palette.Text)
 			ui.Icon(iconProxy).Style(s.FontSize(16), s.TextColor(fg))
-			ui.Text(tr("nav.proxyGroup")).Style(s.TextColor(fg))
+			ui.Text(a.trLive("nav.proxyGroup")).Style(s.TextColor(fg))
 			// 当前节点名跟随 groupNow 信号更新（配置/切节点时 bump），不靠整卡重建。
 			ui.Row().Style(s.Grow(1), s.Justify(s.End)).Children(func() {
 				ui.Text(func() string {
@@ -262,9 +318,9 @@ func (a *app) sidebarProxyGroupCard() {
 func (a *app) sidebarProxyModeCard() {
 	sidebarCard(func() {
 		modes := []string{"rule", "global", "direct"}
-		labels := make([]string, len(modes))
+		labels := make([]func() string, len(modes))
 		for i, m := range modes {
-			labels[i] = tr("overview.mode." + m)
+			labels[i] = a.trLive("overview.mode." + m)
 		}
 		selSig := a.modeSignal()
 		segmentedWithPointer(selSig, func() {
@@ -302,7 +358,7 @@ func (a *app) sidebarSystemProxyCard() {
 	card.Children(func() {
 		fg := a.navTextColor("/overview", s.Palette.Text)
 		ui.Icon(iconGlobe).Style(s.FontSize(16), s.TextColor(fg))
-		ui.Text(tr("overview.systemProxy")).Style(s.Grow(1), s.FontSize(12), s.SingleLine(true), s.TextColor(fg))
+		ui.Text(a.trLive("overview.systemProxy")).Style(s.Grow(1), s.FontSize(12), s.SingleLine(true), s.TextColor(fg))
 		a.toggle(&a.systemProxy, tr("overview.systemProxy")).Style(s.Cursor(s.CursorPointer), s.NoShrink(true)).
 			OnChange(func() { a.applySystemProxy() })
 	})
@@ -325,7 +381,7 @@ func (a *app) sidebarTunCard() {
 	card.Children(func() {
 		fg := a.navTextColor("/tun", s.Palette.Text)
 		ui.Icon(iconNetwork).Style(s.FontSize(16), s.TextColor(fg))
-		ui.Text(tr("nav.tun")).Style(s.Grow(1), s.FontSize(12), s.SingleLine(true), s.TextColor(fg))
+		ui.Text(a.trLive("nav.tun")).Style(s.Grow(1), s.FontSize(12), s.SingleLine(true), s.TextColor(fg))
 		a.toggle(&a.tunEnabled, tr("nav.tun")).Style(s.Cursor(s.CursorPointer), s.NoShrink(true)).
 			OnChange(func() { a.applyTUNEnable(a.tunEnabled) })
 	})
