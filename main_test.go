@@ -100,10 +100,16 @@ func TestSoftBorderTheme(t *testing.T) {
 	}
 }
 
-// 订阅档案卡/节点卡浅灰底不跟随 Palette.Surface 变白，需在白容器里保持色差。
+// 订阅档案卡底色纯白，不跟随 Palette.Surface 变化；容器是蓝白 #f7f9fd。
 func TestNodeCardBackgroundStaysGray(t *testing.T) {
-	if got, want := nodeCardBackground(), style.LightDark(style.Hex("#f4f4f5"), style.Palette.Background); got != want {
+	if got, want := nodeCardBackground(), style.LightDark(style.Hex("#ffffff"), style.Palette.Background); got != want {
 		t.Errorf("nodeCardBackground = %v, want %v", got, want)
+	}
+	if got, want := themeSubscriptionCardBg, style.LightDark(style.Hex("#f7f9fd"), style.Palette.Surface); got != want {
+		t.Errorf("subscription card container bg = %v, want %v", got, want)
+	}
+	if themeSubscriptionCardBg == paleCardBackground() {
+		t.Error("subscription container bg must differ from global pale card bg")
 	}
 	// 搜索胶囊条浅色也改近白，深色仍是 SurfaceHover。
 	if got, want := themeSearchBarBg, style.LightDark(style.Hex("#fcfcfc"), style.Palette.SurfaceHover); got != want {
@@ -210,8 +216,8 @@ func TestSmallRoundButtonPalette(t *testing.T) {
 	if themeProxyNodeSelBorder != wantNodeSelBorder {
 		t.Errorf("proxy node selected border = %v, want %v", themeProxyNodeSelBorder, wantNodeSelBorder)
 	}
-	// 代理组容器 #eef1f5（冷灰蓝）必须比纯白节点卡暗、且不污染全站 paleCard 令牌。
-	wantGroupBg := style.LightDark(style.Hex("#eef1f5"), style.Palette.Surface)
+	// 代理组容器 #f7f9fd（蓝白）且不污染全站 paleCard 令牌。
+	wantGroupBg := style.LightDark(style.Hex("#f7f9fd"), style.Palette.Surface)
 	if got := proxyGroupBackground(); got != wantGroupBg {
 		t.Errorf("proxy group bg = %v, want %v", got, wantGroupBg)
 	}

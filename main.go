@@ -163,6 +163,7 @@ type app struct {
 	failedSpeeds          map[string]bool    // 下载测速失败
 
 	proxySort              int               // 代理页排序：0=按名称（默认），1=按延迟，2=按下载速度
+	nodeCardCompact        int               // 节点卡显示模式：0=详细（两行），1=精简（一行，默认，构造处赋值）
 	hideTimeout            bool              // 代理页是否隐藏测速超时的节点；false=显示（默认）
 	groupSearch            map[string]string // 每个代理组的搜索词
 	groupSearchOpen        map[string]bool   // 每个代理组的搜索框是否展开
@@ -741,8 +742,18 @@ func (a *app) titleBar() {
 			ui.Box().Style(style.Width(10))
 		})
 
-		// 前两个圆形按钮只在代理页显示：一键测延迟、测全部节点下载速度。
+		// 节点显示模式 + 前两个圆形按钮只在代理页显示。
 		ui.Show(onProxy, func() {
+			// 详细/精简：详细=节点卡两行（含类型+udp），精简=一行。
+			// 切换要重建分组卡片（单元格高度随行数变），故 bumpUI。
+			detailSig := a.I(&a.nodeCardCompact)
+			detailParts := segmentedWithPointer(detailSig, func() {
+				a.nodeCardCompact = detailSig.Peek()
+				a.bumpUI()
+			}, false, a.trLive("proxy.view.detail"), a.trLive("proxy.view.compact"))
+			detailParts.Group.Style(style.FontSize(12))
+			ui.Box().Style(style.Width(10))
+
 			roundBtn(tr("win.testAll"), iconRefresh, func() { a.testAllProxies() }, "")
 			ui.Box().Style(style.Width(10))
 			roundBtn(tr("win.testAllDownload"), iconDownload, func() { a.testAllDownloadSpeeds() }, "")
@@ -803,8 +814,8 @@ func (a *app) titleBar() {
 //     （浅色主题黑底白字、深色主题白底黑字），改成跟随界面明暗：浅色浅底黑字、
 //     深色深底浅字。
 //
-// 其余配色与明暗切换全部保留。注意订阅档案卡的浅灰底原本也借 Palette.Surface，
-// 已改为硬编码 #f4f4f5 不随之变白（否则在白容器里"消失"），见 themeNodeBackground。
+// 其余配色与明暗切换全部保留。注意订阅档案卡底色由 themeNodeBackground 单独控制，
+// 不借 Palette.Surface，浅色已与代理节点卡统一为纯白 #ffffff。
 func softBorderTheme(t *ui.Theme) *ui.Theme {
 	copy := *t
 	if t.Dark {
@@ -827,9 +838,10 @@ var (
 	themeShellBackground = style.LightDark(style.Hex("#eff4f9"), style.Hex("#1a2129"))
 	themeCardBackground  = style.LightDark(style.Palette.Background, style.Palette.Surface)
 	themePaleCardBg      = style.LightDark(style.Hex("#f9f9f9"), style.Palette.Surface)
-	// 订阅档案卡/节点卡常规底色：浅色硬编码 #f4f4f5 保持浅灰——因为 softBorderTheme
-	// 把 Palette.Surface 全局改成近白了，不能再用它当卡片底，否则白底贴白容器会消失。
-	themeNodeBackground = style.LightDark(style.Hex("#f4f4f5"), style.Palette.Background)
+	// 订阅档案卡底色：浅色纯白 #ffffff，与代理节点卡 themeProxyNodeBg 同款。
+	// 容器是 #f7f9fd 蓝白，白卡能浮起。深色仍走 Palette.Background。
+	// 不借 Palette.Surface：softBorderTheme 把它全局改成近白 #fcfcfc。
+	themeNodeBackground = style.LightDark(style.Hex("#ffffff"), style.Palette.Background)
 	// 搜索胶囊条（规则页筛选框、代理组搜索框）底色：原本借 SurfaceHover 显灰，
 	// 为和近白输入框协调，浅色改 #fcfcfc，深色维持 SurfaceHover 不动。
 	themeSearchBarBg = style.LightDark(style.Hex("#fcfcfc"), style.Palette.SurfaceHover)
@@ -844,10 +856,14 @@ var (
 	// 节点卡 hover：浅色 #f5f7f9，比纯白暗约 10 级、明显淡于 Palette.SurfaceHover
 	// 的 #e9e9ec，避免整卡一放上去就灰得发重；深色沿用 SurfaceHover 保持反馈。
 	themeProxyNodeHoverBg = style.LightDark(style.Hex("#f5f7f9"), style.Palette.SurfaceHover)
-	// 代理组分组容器底色：浅色 #eef1f5（冷灰蓝，跟外壳 #eff4f9 同色系，
-	// 避免中性灰 #f0f0f0 在冷蓝底上显"土"），比纯白节点卡暗一档，拉开层次。
+	// 代理组分组容器底色：浅色 #f7f9fd（蓝白，跟外壳 #eff4f9 同冷蓝家族）。
+	// 比外壳亮一档让分组边界清楚，又比纯白节点卡 #ffffff 暗一档、白卡照样浮起。
+	// 不发黄、和整体冷色系统一。
 	// 不复用 paleCardBackground()（#f9f9f9 全站共用），避免改动波及概览/连接/设置页。
-	themeProxyGroupBg = style.LightDark(style.Hex("#eef1f5"), style.Palette.Surface)
+	themeProxyGroupBg = style.LightDark(style.Hex("#f7f9fd"), style.Palette.Surface)
+	// 订阅页卡片容器底色（新增订阅区 + 订阅列表区）：浅色 #f7f9fd 蓝白，与代理组容器同款。
+	// 单独令牌，不改全站共用的 paleCardBackground()（#f9f9f9），避免波及概览/规则/设置页。
+	themeSubscriptionCardBg = style.LightDark(style.Hex("#f7f9fd"), style.Palette.Surface)
 	// 小圆按钮常态背景：浅色统一 #fcfcfc，深色沿用各自原色保持可读。
 	// 有底的圆按钮（标题栏工具、订阅卡）深色仍是 SurfaceHover；
 	// 原本透明的角标按钮（代理卡、规则行）深色仍透明。
@@ -921,6 +937,7 @@ func main() {
 		groupSearch:     make(map[string]string),
 		groupSearchOpen: make(map[string]bool),
 		groupCollapsed:  make(map[string]bool),
+		nodeCardCompact: 1, // 节点卡默认精简（一行）
 		language:        lang,
 		autoStart:       loadAutoStart(),
 		systemProxy:     loadSystemProxy(),

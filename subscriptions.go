@@ -57,7 +57,7 @@ func (a *app) subscriptionPage() {
 		// MyGo 1.0 视图只构建一次：档案列表/选中态由 ui 信号驱动重建。
 		ui.Dynamic(func() {
 			a.revs.ui.Get()
-			paleCard(tr("sub.add.title"), func() {
+			cardWithActionPadBg(tr("sub.add.title"), nil, func() {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					a.input(&a.subName).Placeholder(tr("sub.name")).Style(s.Width(150), s.FontSize(12))
 					a.input(&a.subURL).Placeholder(tr("sub.url")).Style(s.Grow(1), s.FontSize(12))
@@ -81,11 +81,11 @@ func (a *app) subscriptionPage() {
 						a.importProfileFiles(paths)
 					})
 				})
-			})
+			}, s.Padding(10, 16, 16, 16), themeSubscriptionCardBg)
 
 			// 标题行右端放「全部刷新」：串行刷新所有远程订阅，避免并发读写档案竞态。
 			// 容器 padding 与代理分组卡片对齐（s.Padding(5, 5, 10, 10)）。
-			paleCardWithActionPad(tr("sub.list.title"), func() {
+			cardWithActionPadBg(tr("sub.list.title"), func() {
 				ui.Button(tr("sub.refreshAll")).Style(s.FontSize(11), s.Cursor(s.CursorPointer)).OnClick(func() {
 					a.refreshAllSubscriptions()
 				})
@@ -117,7 +117,7 @@ func (a *app) subscriptionPage() {
 					}
 					return float32(rows)*(cellH+gap) - gap
 				}))
-			}, s.Padding(5, 5, 10, 10))
+			}, s.Padding(5, 5, 10, 10), themeSubscriptionCardBg)
 		})
 	})
 }
@@ -127,7 +127,7 @@ func (a *app) profileCard(name string, p profile) {
 	theme := ui.Current().Theme()
 	active := a.profiles.Active == name || (a.profiles.Active == "" && name == localProfile)
 
-	// 和节点卡同款：白容器里用浅灰底区分，不画边框；选中浅蓝底 + 蓝字。
+	// 白卡不画边框，靠 #f7f9fd 蓝白容器的色差浮起；选中浅蓝底 + 蓝字。
 	// hover 时整卡加深，内部小按钮的 hover 底再深一档。
 	bg := nodeCardBackground()
 	fg := s.Palette.Text

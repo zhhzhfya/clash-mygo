@@ -72,6 +72,10 @@ var messages = map[string][3]string{
 	"proxy.sort.delay":    {"延迟", "Latency", "延遲"},
 	"proxy.sort.download": {"下载", "Download", "下載"},
 
+	// 代理页节点显示模式（标题栏分段控件）
+	"proxy.view.detail":  {"详细", "Detailed", "詳細"},
+	"proxy.view.compact": {"精简", "Compact", "精簡"},
+
 	// 占位页
 	"page.notFound.title": {"未找到页面", "Page Not Found", "找不到頁面"},
 	"page.notFound.desc":  {"当前路径没有对应的页面。", "No page matches the current path.", "目前路徑沒有對應的頁面。"},

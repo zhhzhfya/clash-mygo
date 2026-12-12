@@ -46,14 +46,13 @@ func (a *app) proxyPage() {
 	})
 }
 
-// nodeCardBackground 是节点卡片的常规底色：浅色用浅灰 #f4f4f5（分组容器是 #f9f9f9，
-// 必须有色差才能区分；softBorderTheme 后来把 Palette.Surface 全局改近白了，故这里不再借它）；
-// 深色用更深的 Palette.Background（分组容器是 Palette.Surface）。
-// 用主题令牌而不是捕获的 ui.Theme，切换深浅色时无需重建节点即可变色。
+// nodeCardBackground 是订阅档案卡的常规底色：浅色 #f7f9fd（蓝白，与代理组容器同款）；
+// 深色走 Palette.Background。
+// 用主题令牌而不是捕获的 ui.Theme，切换深浅色时无需重建卡片即可变色。
 func nodeCardBackground() s.Color { return themeNodeBackground }
 
-// proxyGroupBackground 是代理组分组容器的底色：浅色 #eef1f5（冷灰蓝，
-// 跟外壳同色系不显土），比纯白节点卡暗一档，让卡片浮起来。深色沿用 Surface，与全站卡片一致。
+// proxyGroupBackground 是代理组分组容器的底色：浅色 #f7f9fd（蓝白，跟外壳同冷蓝家族，
+// 比外壳亮一档、比纯白节点卡暗一档，两头都拉开）。深色沿用 Surface，与全站卡片一致。
 func proxyGroupBackground() s.Color { return themeProxyGroupBg }
 
 const (
@@ -169,18 +168,34 @@ func delayTagColor(v nodeViewState) s.Color {
 	return s.Palette.Accent
 }
 
-// proxyCardContent 画节点卡片的内部内容：第一行节点名 + 下载速度，
-// 第二行类型 + udp + 延迟/测试。Wrap 卡片和 GridView 单元格共用。
+// proxyCardContent 画节点卡片的内部内容：
+// 第一行 = 节点名（左）+ 延迟 + 下载速度（右上角并排）；
+// 第二行 = 类型 + udp。测速结果都集中到右上角，方便以后切「一行精简」时
+// 直接隐藏第二行即可。Wrap 卡片和 GridView 单元格共用。
 //
 // 测速结果通过节点信号驱动：两个小标签都是固定结构，文字/颜色/padding 用
 // 函数式属性跟随信号，卡片本身不重建。OnClick 里读信号判断能否重复入队。
 func (a *app) proxyCardContent(group proxyGroup, name string, selected bool, fg, muted, chipBg, chipHoverBg s.Color) {
 	info := a.proxies[name] // 类型/udp 是静态配置，切配置时整页重建即可
 	state := a.nodeState(name)
+	compact := a.nodeCardCompact == 1
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-		// 第一行：节点名 + 右上角下载速度。速度标签本身是按钮，点击可重新测该节点。
-		ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
+		// 第一行：节点名 + 右上角 [延迟][下载速度]，两个都是可点击重测的按钮。
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(name).Style(s.SingleLine(true), s.TextColor(fg), s.Grow(1))
+
+			// 延迟按钮：小手光标、hover 显示浅灰背景框、点击（重新）测延迟。
+			// 结构固定，padding 恒定，测速中也不会让卡片变高。
+			delayBtn := ui.ButtonBase().Label(func() string { return delayTagText(state.Get()) }).Style(
+				s.Cursor(s.CursorPointer), s.Padding(2, 4), s.Radius(4),
+				s.Background(s.Color{}), s.Hover(s.Background(chipHoverBg)))
+			delayBtn.Children(func() {
+				ui.Text(func() string { return delayTagText(state.Get()) }).Style(
+					s.FontSize(13), s.TextColor(func() s.Color { return delayTagColor(state.Get()) }),
+					s.SingleLine(true))
+			}).OnClick(func() { a.testProxy(name) })
+
+			// 下载速度按钮：点击可重新测该节点速度；未测过时 padding 收零不占宽度。
 			speedBtn := ui.ButtonBase().Label(trf("proxy.speedRetest", name)).Style(
 				s.Radius(4), s.Background(s.Color{}), s.Cursor(s.CursorPointer),
 				s.Hover(s.Background(chipHoverBg)),
@@ -210,28 +225,21 @@ func (a *app) proxyCardContent(group proxyGroup, name string, selected bool, fg,
 				a.retestNodeDownloadSpeed(name)
 			})
 		})
-		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-			if info.Type != "" {
-				ui.Text(info.Type).Style(s.FontSize(11), s.TextColor(muted))
-			}
-			if info.UDP {
-				// 用和"测试"按钮相同的居中盒子：Row().Center() + 对称 padding。
-				// 之前直接给 Text 加背景且垂直 padding=0，字形按基线排布在行盒里偏上，
-				// 背景框贴着行盒画，看起来文字没在框里垂直居中。
-				ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Background(chipBg), s.Radius(4), s.Padding(2, 6)).Children(func() {
-					ui.Text("udp").Style(s.FontSize(11), s.TextColor(muted))
-				})
-			}
-			ui.Box().Style(s.Grow(1), s.Height(1))
-			// 右下角小按钮：小手光标、hover 显示浅灰背景框、点击（重新）测速。
-			// 结构固定，padding 恒定，测速中也不会让卡片变矮。
-			delayBtn := ui.ButtonBase().Label(func() string { return delayTagText(state.Get()) }).Style(
-				s.Cursor(s.CursorPointer), s.Padding(2, 6), s.Radius(4),
-				s.Background(s.Color{}), s.Hover(s.Background(chipHoverBg)))
-			delayBtn.Children(func() {
-				ui.Text(func() string { return delayTagText(state.Get()) }).Style(
-					s.FontSize(13), s.TextColor(func() s.Color { return delayTagColor(state.Get()) }))
-			}).OnClick(func() { a.testProxy(name) })
+		// 第二行：类型 + udp。精简模式隐藏这一行，只保留右上角测速标签。
+		ui.Show(func() bool { return !compact }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				if info.Type != "" {
+					ui.Text(info.Type).Style(s.FontSize(11), s.TextColor(muted))
+				}
+				if info.UDP {
+					// 用和"测试"按钮相同的居中盒子：Row().Center() + 对称 padding。
+					// 之前直接给 Text 加背景且垂直 padding=0，字形按基线排布在行盒里偏上，
+					// 背景框贴着行盒画，看起来文字没在框里垂直居中。
+					ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Background(chipBg), s.Radius(4), s.Padding(2, 6)).Children(func() {
+						ui.Text("udp").Style(s.FontSize(11), s.TextColor(muted))
+					})
+				}
+			})
 		})
 	})
 }
@@ -438,7 +446,17 @@ func (a *app) proxyGroupCardContent(group proxyGroup, t *ui.Theme) {
 	}
 	header.OnClick(toggleCollapse)
 	header.Children(func() {
-		ui.Text(group.Name).Style(s.TextColor(s.Palette.Accent), s.Grow(1))
+		ui.Text(group.Name).Style(s.TextColor(s.Palette.Accent))
+		// 分组类型 + 当前选中节点从原来的第二行挪到表头，紧跟组名。
+		// 这样折叠后只剩表头一行，不再额外占一行信息。
+		ui.Box().Style(s.Width(8))
+		ui.Badge(group.Type)
+		if group.Now != "" {
+			ui.Box().Style(s.Width(8))
+			ui.Text(trf("proxy.current", group.Now)).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12), s.SingleLine(true))
+		}
+		// 撑开剩余空间，把节点数和工具按钮推到最右。
+		ui.Box().Style(s.Grow(1), s.Height(1))
 		ui.Text(trf("proxy.group.count", len(group.Proxies))).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(11))
 		ui.Box().Style(s.Width(10))
 		// 搜索按钮就在原位变成输入框，不额外占用一行。
@@ -477,12 +495,6 @@ func (a *app) proxyGroupCardContent(group proxyGroup, t *ui.Theme) {
 		}
 		smallIconButton(t, collapseLabel, collapseIcon, toggleCollapse)
 	})
-	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-		ui.Badge(group.Type)
-		if group.Now != "" {
-			ui.Text(trf("proxy.current", group.Now)).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
-		}
-	})
 	if collapsed {
 		return
 	}
@@ -492,7 +504,11 @@ func (a *app) proxyGroupCardContent(group proxyGroup, t *ui.Theme) {
 	// GridView 实验版：单元格等分铺满，列数按 CellSize 最小宽度和容器宽度算。
 	// 高度必须按「实际列数」算，不能写死估计列数——否则列数变化时行数估多，
 	// 分组卡片底部会多出一大片留白。用 grid.Size().Width 响应式重算。
+	// 详细模式两行（节点名+测速 / 类型+udp），精简模式只一行（节点名+测速）。
 	gridCellH := float32(58)
+	if a.nodeCardCompact == 1 {
+		gridCellH = 40
+	}
 	const gridTopPad = float32(10) // GridView 顶部留白，需计入元素高度
 	grid := ui.GridView(items, func(name string) string { return name }, func(name string, row ui.ListRow) {
 		// GridView 单元格自带 Padding(6) + Radius(6) + 居中，会和 Gap 叠加把卡片间隙
