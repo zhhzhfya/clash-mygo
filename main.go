@@ -25,6 +25,10 @@ const (
 
 	// 启动后静默检查新版本的延迟：5 秒内不打断用户操作，太久红点又亮得太慢。
 	startupUpdateCheckDelay = 5 * time.Second
+
+	// 已关闭连接列表的上限：本地记录只为查看，留最近若干条即可，
+	// 不设上限时长挂机 + 反复断开会无限增长。
+	maxClosedConnections = 200
 )
 
 // 随便挑的 Lucide 风格图标，只用于示意，可随时替换成自己的 SVG。
@@ -79,14 +83,14 @@ var (
 	iconMemory = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="10" rx="1"/><path d="M6 11v2M10 11v2M14 11v2M18 11v2"/></svg>`)
 	// 系统代理开关卡图标：地球，代表全局/系统级网络代理。
 	iconGlobe = svgIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></svg>`)
-
 	// 左侧标题栏应用图标：默认 app.png，系统代理开启时由 syncAppIcons 换成 app_on.png。
 	appIconSource, _ = ui.DecodeImage(appIconBytes(48))
 )
 
 type app struct {
 	router          *ui.Router
-	tray            *mygo.Tray // 系统托盘，按系统代理状态切换图标
+	uiCtx           *ui.Context // 视图构建时的 UI 上下文，供异步回调（如另存快照）弹 Toast
+	tray            *mygo.Tray  // 系统托盘，按系统代理状态切换图标
 	sig             appSignals
 	revs            appRevs
 	modeSig         *ui.Signal[int]                      // 侧栏模式分段控件信号，持久不重建
@@ -99,7 +103,8 @@ type app struct {
 	sidebarWidth    float32
 	client          *meowClient
 	proc            *meowProcess
-	configPath      string // 当前内核加载的 YAML 绝对路径，供内核设置改写后重载
+	configPath      string          // 当前内核加载的 YAML 绝对路径，供内核设置改写后重载
+	listeners       *listenerConfig // 全局监听端口覆盖层；nil 表示未初始化（测试桩 / 播种前）
 
 	secret     string
 	status     string
@@ -216,6 +221,18 @@ func (a *app) setStatus(key string, args ...any) {
 	a.status = trf(key, args...)
 	// MyGo 1.0 视图只构建一次，状态文案靠 bar 信号重建。
 	a.bumpBar()
+}
+
+// toast 在主线程弹一个气泡提示。id 相同时替换上一条并重新计时，
+// 用于"开始→完成"流程（如另存快照：正在另存… → 已另存快照: xxx）。
+// uiCtx 为 nil（无窗口的测试桩）时静默跳过。文案走 i18n，随当前语言解析。
+func (a *app) toast(id, key string, args ...any) {
+	c := a.uiCtx
+	if c == nil {
+		return
+	}
+	title := trf(key, args...)
+	c.Post(func() { c.AddToast(ui.Toast{ID: id, Title: title}) })
 }
 
 // setRawStatus 设置已翻译好的状态文案（如 meow 启动提示），不参与语言切换。
@@ -513,6 +530,7 @@ func (a *app) view() {
 	// 让窗口继续跟随全局外观；不能用 SetTheme，那会让窗口脱离系统外观，
 	// 小太阳按钮调用 mygo.Theme.SetSource 后就不会更新这个窗口。
 	c := ui.Current()
+	a.uiCtx = c
 	c.SetThemes(softBorderTheme(ui.LightTheme()), softBorderTheme(ui.DarkTheme()))
 	if a.client == nil || a.client.secret != a.secret {
 		a.client = newMeowClient(meowBaseURL, a.secret)
@@ -675,11 +693,15 @@ func (a *app) titleBar() {
 		ui.Box().Style(style.Grow(1), style.Height(40))
 
 		// 圆形工具按钮（浅色 #fcfcfc 圆底 + 深色图标），悬停加深。
-		roundBtn := func(label string, icon *ui.SVG, fn func()) {
+		// tipKey 非空时挂函数式 tooltip，文案随语言切换更新。
+		roundBtn := func(label string, icon *ui.SVG, fn func(), tipKey string) {
 			b := ui.ButtonBase().Label(label).Style(style.Width(28), style.Height(28), style.Align(style.Center),
 				style.Justify(style.Center), style.Radius(999), style.Cursor(style.CursorPointer),
 				style.Background(themeRoundButtonBg),
 				style.Hover(style.Background(themeRoundButtonHoverBg)))
+			if tipKey != "" {
+				b.Tooltip(a.trLive(tipKey))
+			}
 			b.Children(func() {
 				ui.Icon(icon).Style(style.FontSize(13), style.TextColor(style.Palette.Text))
 			}).OnClick(fn)
@@ -690,7 +712,7 @@ func (a *app) titleBar() {
 		ui.Show(onProxy, func() {
 			// “保存 + Switch + 超时”：保存按钮把当前配置剔超时节点后另存为本地快照。
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-				roundBtn(tr("win.saveSnapshot"), iconSave, func() { a.saveSnapshot() })
+				roundBtn(tr("win.saveSnapshot"), iconSave, func() { a.saveSnapshot() }, "win.saveSnapshot.tip")
 				showSig := a.showTimeoutSignal()
 				ui.Switch(showSig, tr("win.timeoutFilter")).Style(style.FontSize(12),
 					style.TextColor(style.Palette.TextMuted), style.Cursor(style.CursorPointer)).
@@ -721,15 +743,15 @@ func (a *app) titleBar() {
 
 		// 前两个圆形按钮只在代理页显示：一键测延迟、测全部节点下载速度。
 		ui.Show(onProxy, func() {
-			roundBtn(tr("win.testAll"), iconRefresh, func() { a.testAllProxies() })
+			roundBtn(tr("win.testAll"), iconRefresh, func() { a.testAllProxies() }, "")
 			ui.Box().Style(style.Width(10))
-			roundBtn(tr("win.testAllDownload"), iconDownload, func() { a.testAllDownloadSpeeds() })
+			roundBtn(tr("win.testAllDownload"), iconDownload, func() { a.testAllDownloadSpeeds() }, "")
 			ui.Box().Style(style.Width(10))
 		})
 		// 太阳按钮：在深色/浅色主题间切换；右侧 GitHub 按钮打开项目主页。
-		roundBtn(tr("win.theme"), iconSun, func() { a.toggleTheme() })
+		roundBtn(tr("win.theme"), iconSun, func() { a.toggleTheme() }, "")
 		ui.Box().Style(style.Width(10))
-		roundBtn(tr("win.github"), iconGitHub, func() { _ = openExternalURL(githubURL) })
+		roundBtn(tr("win.github"), iconGitHub, func() { _ = openExternalURL(githubURL) }, "")
 		ui.Box().Style(style.Width(8))
 
 		// 窗口按钮：平时透明，悬停时最小化/最大化变灰、关闭变红。
@@ -777,16 +799,23 @@ func (a *app) titleBar() {
 //     也缓和 Split 分隔条 hover 时硬编码的 Accent 蓝与常态边框的反差。
 //   - Surface（仅浅色）：MyGo 的输入框/文本域/下拉框/普通按钮底色都取 Palette.Surface，
 //     原 #f4f4f5 偏灰；改成近白 #fcfcfc 与白底页面协调。深色保持原值不动。
+//   - Inverse/InverseText：tooltip 和 toast 都走这对令牌。MyGo 默认是反色
+//     （浅色主题黑底白字、深色主题白底黑字），改成跟随界面明暗：浅色浅底黑字、
+//     深色深底浅字。
 //
 // 其余配色与明暗切换全部保留。注意订阅档案卡的浅灰底原本也借 Palette.Surface，
 // 已改为硬编码 #f4f4f5 不随之变白（否则在白容器里"消失"），见 themeNodeBackground。
 func softBorderTheme(t *ui.Theme) *ui.Theme {
 	copy := *t
 	if t.Dark {
-		copy.Border = style.Hex("#303034") // 对 #18181b 亮约 24 阶
+		copy.Border = style.Hex("#303034")      // 对 #18181b 亮约 24 阶
+		copy.Inverse = style.Hex("#2b333b")     // 深底气泡，比窗口 #1a2129 亮一档
+		copy.InverseText = style.Hex("#e8eaed") // 浅字
 	} else {
-		copy.Border = style.Hex("#dcdce0")  // 比 #e8e8ec 深一档，缓和 hover 蓝的反差
-		copy.Surface = style.Hex("#fcfcfc") // 输入框/下拉框/按钮底色：接近白底
+		copy.Border = style.Hex("#dcdce0")      // 比 #e8e8ec 深一档，缓和 hover 蓝的反差
+		copy.Surface = style.Hex("#fcfcfc")     // 输入框/下拉框/按钮底色：接近白底
+		copy.Inverse = style.Hex("#ffffff")     // 白底气泡，跟随界面浅色（非反色）
+		copy.InverseText = style.Hex("#232429") // 黑字，和侧栏选中文字一致
 	}
 	return &copy
 }
@@ -805,22 +834,31 @@ var (
 	// 为和近白输入框协调，浅色改 #fcfcfc，深色维持 SurfaceHover 不动。
 	themeSearchBarBg = style.LightDark(style.Hex("#fcfcfc"), style.Palette.SurfaceHover)
 	themeCardBorder  = style.LightDark(style.Hex("#e6e6e6"), style.Palette.Border)
-	// 代理节点卡：按参考图——常态 #f8f9fc 底 + 1px #d5d6d8 边框，
+	// 代理节点卡：常态纯白 #ffffff + 1px #d5d6d8 边框，
 	// 选中 #dae8f5 底 + 1px #0067c0 边框；深色沿用原令牌保持可读。
-	themeProxyNodeBg         = style.LightDark(style.Hex("#f8f9fc"), style.Palette.Background)
+	// 白卡要浮起来，容器必须比它暗——见 themeProxyGroupBg。
+	themeProxyNodeBg         = style.LightDark(style.Hex("#ffffff"), style.Palette.Background)
 	themeProxyNodeSelectedBg = style.LightDark(style.Hex("#dae8f5"), style.Palette.Accent.Alpha(0.10))
 	themeProxyNodeBorder     = style.LightDark(style.Hex("#d5d6d8"), style.Color{})
 	themeProxyNodeSelBorder  = style.LightDark(style.Hex("#0067c0"), style.Color{})
+	// 节点卡 hover：浅色 #f5f7f9，比纯白暗约 10 级、明显淡于 Palette.SurfaceHover
+	// 的 #e9e9ec，避免整卡一放上去就灰得发重；深色沿用 SurfaceHover 保持反馈。
+	themeProxyNodeHoverBg = style.LightDark(style.Hex("#f5f7f9"), style.Palette.SurfaceHover)
+	// 代理组分组容器底色：浅色 #eef1f5（冷灰蓝，跟外壳 #eff4f9 同色系，
+	// 避免中性灰 #f0f0f0 在冷蓝底上显"土"），比纯白节点卡暗一档，拉开层次。
+	// 不复用 paleCardBackground()（#f9f9f9 全站共用），避免改动波及概览/连接/设置页。
+	themeProxyGroupBg = style.LightDark(style.Hex("#eef1f5"), style.Palette.Surface)
 	// 小圆按钮常态背景：浅色统一 #fcfcfc，深色沿用各自原色保持可读。
 	// 有底的圆按钮（标题栏工具、订阅卡）深色仍是 SurfaceHover；
 	// 原本透明的角标按钮（代理卡、规则行）深色仍透明。
 	themeRoundButtonBg = style.LightDark(style.Hex("#fcfcfc"), style.Palette.SurfaceHover)
 	themeGhostButtonBg = style.LightDark(style.Hex("#fcfcfc"), style.Transparent)
-	// 小圆按钮 hover 背景：浅色统一 #f5f7f9（比原来的灰更淡），深色沿用各自原色。
+	// 小圆按钮 hover 背景：浅色统一 #e5eaf1（比原先 #f5f7f9 深一档，
+	// hover 反馈更明显——原值太淡，鼠标放上去几乎看不出变化），深色沿用各自原色。
 	// 有底的圆按钮（标题栏工具、订阅卡）深色仍是 SurfacePressed；
 	// 原本透明的角标按钮（代理卡、规则行）深色仍是 SurfaceHover。
-	themeRoundButtonHoverBg = style.LightDark(style.Hex("#f5f7f9"), style.Palette.SurfacePressed)
-	themeGhostButtonHoverBg = style.LightDark(style.Hex("#f5f7f9"), style.Palette.SurfaceHover)
+	themeRoundButtonHoverBg = style.LightDark(style.Hex("#e5eaf1"), style.Palette.SurfacePressed)
+	themeGhostButtonHoverBg = style.LightDark(style.Hex("#e5eaf1"), style.Palette.SurfaceHover)
 	// 侧栏底部连接卡片：固定选中态外观——浅 #fcfcfc / 深 #242b33 底，不随 hover/选中变化。
 	themeConnectionCardBg = style.LightDark(style.Hex("#fcfcfc"), style.Hex("#242b33"))
 )
@@ -915,6 +953,13 @@ func main() {
 	}
 
 	a.configPath = configPath
+	// 全局端口覆盖层：首次运行用当前档案端口播种，之后以 listeners.json 为准。
+	// 启动前把全局端口写进档案，让 meow 一开始就监听固定端口；切档案时同样写入。
+	listeners := loadOrSeedListeners(configPath)
+	a.listeners = &listeners
+	if err := writeListenerOverrides(configPath, listeners); err != nil {
+		log.Printf("listeners: startup apply: %v", err)
+	}
 	// 控制器未运行时用选中的 YAML 拉起内置 meow.exe；退出时只清理自己启动的进程。
 	proc := &meowProcess{}
 	a.proc = proc

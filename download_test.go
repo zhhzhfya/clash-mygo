@@ -74,11 +74,11 @@ func TestMeasureDownloadSpeed(t *testing.T) {
 }
 
 func TestDownloadProxyPort(t *testing.T) {
-	if got := downloadProxyPort(meowConfig{Port: 7890, MixedPort: 7891}); got != 7890 {
-		t.Errorf("HTTP port preference = %d, want 7890", got)
+	if got := downloadProxyPort(meowConfig{Port: 7890, MixedPort: 7891}); got != 7891 {
+		t.Errorf("mixed port preference = %d, want 7891", got)
 	}
-	if got := downloadProxyPort(meowConfig{MixedPort: 7891}); got != 7891 {
-		t.Errorf("mixed port fallback = %d, want 7891", got)
+	if got := downloadProxyPort(meowConfig{Port: 7892}); got != 7892 {
+		t.Errorf("HTTP port fallback = %d, want 7892", got)
 	}
 }
 

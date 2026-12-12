@@ -14,6 +14,26 @@ func TestSystemProxyAddress(t *testing.T) {
 	}
 }
 
+// 系统代理必须指向 meow 实际监听的混合端口，而不是配置里没监听的 HTTP 端口。
+func TestSystemProxyUsesMixedPort(t *testing.T) {
+	orig := writeSystemProxy
+	defer func() { writeSystemProxy = orig }()
+	var ports []int
+	writeSystemProxy = func(enable bool, port int) error {
+		ports = append(ports, port)
+		return nil
+	}
+	a := &app{systemProxy: true, cfg: meowConfig{MixedPort: 7890, Port: 7892}}
+	a.applySystemProxy()
+	if len(ports) != 1 || ports[0] != 7890 {
+		t.Fatalf("enable ports = %v, want [7890]", ports)
+	}
+	a.closeSystemProxyOnQuit()
+	if len(ports) != 2 || ports[1] != 7890 {
+		t.Fatalf("disable ports = %v, want second write 7890", ports)
+	}
+}
+
 // MeowGo 开启系统代理后，退出时应关闭它。
 func TestCloseSystemProxyOnQuitOwned(t *testing.T) {
 	orig := writeSystemProxy

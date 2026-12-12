@@ -52,6 +52,10 @@ func (a *app) proxyPage() {
 // 用主题令牌而不是捕获的 ui.Theme，切换深浅色时无需重建节点即可变色。
 func nodeCardBackground() s.Color { return themeNodeBackground }
 
+// proxyGroupBackground 是代理组分组容器的底色：浅色 #eef1f5（冷灰蓝，
+// 跟外壳同色系不显土），比纯白节点卡暗一档，让卡片浮起来。深色沿用 Surface，与全站卡片一致。
+func proxyGroupBackground() s.Color { return themeProxyGroupBg }
+
 const (
 	// 节点卡片固定宽度：窗口变化时卡片宽度恒定，只改变每行能放几个，右侧留白。
 	// 这样拖动窗口时卡片文字不重排，彻底不闪。
@@ -61,8 +65,8 @@ const (
 	proxyCardGap = float32(6)
 )
 
-// proxyCardColors 返回节点卡片的配色：常态 #f8f9fc 底、选中 #dae8f5 底，
-// hover 都用深色反馈。边框另由 proxyCardBorderColor 提供（常态灰、选中蓝）。
+// proxyCardColors 返回节点卡片的配色：常态纯白底、选中 #dae8f5 底，
+// hover 用淡灰/深蓝反馈。边框另由 proxyCardBorderColor 提供（常态灰、选中蓝）。
 func proxyCardColors(selected bool) (bg, fg, muted, chipBg, chipHoverBg, cardHoverBg s.Color) {
 	bg = themeProxyNodeBg
 	fg = s.Palette.Text
@@ -71,7 +75,8 @@ func proxyCardColors(selected bool) (bg, fg, muted, chipBg, chipHoverBg, cardHov
 	// 延迟/速度小按钮的 hover 反馈要比卡片底色明显：若沿用 SurfaceHover
 	// 与浅底只差十几级灰，鼠标放上去几乎看不出按钮边界（选中卡用更深的蓝）。
 	chipHoverBg = s.Palette.Accent.Alpha(0.16)
-	cardHoverBg = s.Palette.SurfaceHover
+	// 整卡 hover 用专用淡灰令牌，不用 Palette.SurfaceHover（#e9e9ec 太重）。
+	cardHoverBg = themeProxyNodeHoverBg
 	if selected {
 		bg = themeProxyNodeSelectedBg
 		fg = s.Palette.Accent
@@ -413,7 +418,7 @@ func (a *app) proxyGroupCard(group proxyGroup) {
 	if a.groupCollapsed == nil {
 		a.groupCollapsed = make(map[string]bool)
 	}
-	ui.Column().Style(s.Gap(0), s.Padding(5, 5, 10, 10), s.Background(paleCardBackground()), s.Radius(t.Radius+4),
+	ui.Column().Style(s.Gap(0), s.Padding(5, 5, 10, 10), s.Background(proxyGroupBackground()), s.Radius(t.Radius+4),
 		s.BorderWidth(1), s.BorderColor(cardBorder())).Children(func() {
 		ui.Dynamic(func() {
 			a.revs.ui.Get()

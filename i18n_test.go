@@ -157,6 +157,35 @@ func TestTranslation(t *testing.T) {
 	}
 }
 
+// 另存快照按钮的 tooltip 与 toast 提示文案：三语键存在且值正确。
+func TestSnapshotToastAndTipMessages(t *testing.T) {
+	checks := []struct {
+		key  string
+		want [3]string
+	}{
+		{"win.saveSnapshot.tip", [3]string{"点击另存快照，自动剔除超时节点", "Click to save a snapshot, timed-out nodes removed", "點擊另存快照，自動剔除逾時節點"}},
+		{"snapshot.toast.start", [3]string{"正在另存快照…", "Saving snapshot…", "正在另存快照…"}},
+	}
+	for _, c := range checks {
+		row, ok := messages[c.key]
+		if !ok {
+			t.Errorf("missing message key %q", c.key)
+			continue
+		}
+		for i, want := range c.want {
+			if row[i] != want {
+				t.Errorf("message %q lang %d = %q, want %q", c.key, i, row[i], want)
+			}
+		}
+	}
+	// 成功/失败复用已有 snapshot.* 键，确认它们存在。
+	for _, key := range []string{"snapshot.saved", "snapshot.fail", "snapshot.noConfig"} {
+		if _, ok := messages[key]; !ok {
+			t.Errorf("missing reused message key %q", key)
+		}
+	}
+}
+
 // 所有文案 key 在三种语言下都必须有非空值。
 func TestMessagesComplete(t *testing.T) {
 	for key, row := range messages {
@@ -189,7 +218,7 @@ func TestLanguageSwitch(t *testing.T) {
 	if !tt.HasText("监听端口") || !tt.HasText("流量") ||
 		!tt.HasText("规则") || !tt.HasText("全局") || !tt.HasText("直连") ||
 		!tt.HasText("上传") || !tt.HasText("下载") || !tt.HasText("连接数") ||
-		!tt.HasText("SOCKS端口") || !tt.HasText("HTTP端口") || !tt.HasText("API地址") ||
+		!tt.HasText("SOCKS端口") || !tt.HasText("混合端口") || !tt.HasText("API地址") ||
 		!tt.HasText("系统代理") {
 		t.Errorf("simplified Chinese overview labels missing, texts %q", tt.Texts())
 	}

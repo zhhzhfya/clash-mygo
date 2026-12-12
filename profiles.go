@@ -198,13 +198,13 @@ func configPathFor(s profileStore, name string) (string, error) {
 	return "", fmt.Errorf("profile %q not found", name)
 }
 
-// baseConfigValues 从当前本地配置中提取监听端口/控制器等基础字段。
-// 订阅内容只提供 proxies / proxy-groups / rules，必须补上这些字段才能独立启动。
-func baseConfigValues() map[string]any {
-	defaults := map[string]any{
-		"port":                7890,
+// defaultBaseConfigValues 是新建档案时的端口/控制器默认值（纯字面量，不读磁盘）。
+// 全局端口层的首次播种也用它，保证"默认端口"只有一处定义。
+func defaultBaseConfigValues() map[string]any {
+	return map[string]any{
+		"port":                7892,
 		"socks-port":          7891,
-		"mixed-port":          nil,
+		"mixed-port":          7890,
 		"allow-lan":           true,
 		"mode":                "Rule",
 		"log-level":           "info",
@@ -213,6 +213,12 @@ func baseConfigValues() map[string]any {
 		"ipv6":                nil,
 		"dns":                 nil,
 	}
+}
+
+// baseConfigValues 从当前本地配置中提取监听端口/控制器等基础字段。
+// 订阅内容只提供 proxies / proxy-groups / rules，必须补上这些字段才能独立启动。
+func baseConfigValues() map[string]any {
+	defaults := defaultBaseConfigValues()
 	dir := meowRuntimeDir()
 	if dir == "" {
 		return defaults

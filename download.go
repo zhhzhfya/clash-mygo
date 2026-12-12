@@ -114,12 +114,9 @@ func readDownloadBody(resp *http.Response, start time.Time) (float64, error) {
 	return float64(n) / elapsed.Seconds(), nil
 }
 
-// downloadProxyPort 优先用 meow 的 HTTP 端口；只开了 mixed-port 时退回它。
+// downloadProxyPort 返回本机下载测速应使用的代理端口，与系统代理同一入口。
 func downloadProxyPort(cfg meowConfig) int {
-	if cfg.Port > 0 {
-		return cfg.Port
-	}
-	return cfg.MixedPort
+	return localProxyPort(cfg)
 }
 
 // formatSpeed 把字节/秒格式化成节点右上角的小标签。

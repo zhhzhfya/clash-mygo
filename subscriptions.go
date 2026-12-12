@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -370,6 +371,13 @@ func applyProfileWith(configPath string, deps profileApplyDeps) error {
 
 // applyProfile 用真实 meow 依赖应用档案。
 func (a *app) applyProfile(configPath string) error {
+	// 切档案前把全局端口写进目标 YAML：reload 会带上它，restart 从磁盘读也是同一份。
+	// 这样端口不再跟随订阅档案变化，始终以 listeners.json 为准。
+	if a.listeners != nil {
+		if err := writeListenerOverrides(configPath, *a.listeners); err != nil {
+			log.Printf("listeners: apply to %s: %v", configPath, err)
+		}
+	}
 	cl := a.client
 	if cl == nil {
 		cl = newMeowClient(meowBaseURL, a.secret)

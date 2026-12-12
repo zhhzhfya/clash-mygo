@@ -70,12 +70,18 @@ func buildSnapshotYAML(src []byte, failed map[string]bool) ([]byte, int, int, in
 	return out, countList(doc["proxies"]), countList(doc["proxy-groups"]), countList(doc["rules"]), nil
 }
 
+// snapshotToastID 固定气泡 ID：同 ID 的后续提示替换前一条（"正在另存…" → 结果）。
+const snapshotToastID = "snapshot-save"
+
 // saveSnapshot 把当前生效配置另存为本地档案快照：剔除超时节点，
 // 以「当前档案名_时间戳」命名，注册进订阅列表但不切换过去。
+// 过程用气泡反馈：点击即显示"正在另存…"，结束（成功/失败）用同 ID 替换。
 func (a *app) saveSnapshot() {
+	a.toast(snapshotToastID, "snapshot.toast.start")
 	yamlStr, err := a.kernelCurrentYAML()
 	if err != nil {
 		a.setStatus("snapshot.noConfig")
+		a.toast(snapshotToastID, "snapshot.noConfig")
 		return
 	}
 	now := time.Now()
@@ -92,7 +98,10 @@ func (a *app) saveSnapshot() {
 	go func() {
 		data, pc, gc, rc, err := buildSnapshotYAML([]byte(yamlStr), failed)
 		if err != nil {
-			updateUI(func() { a.setStatus("snapshot.fail", err.Error()) })
+			updateUI(func() {
+				a.setStatus("snapshot.fail", err.Error())
+				a.toast(snapshotToastID, "snapshot.fail", err.Error())
+			})
 			return
 		}
 
@@ -116,18 +125,25 @@ func (a *app) saveSnapshot() {
 			LastUpdated: now.Unix(),
 		}
 		if err := saveProfileFile(p, data); err != nil {
-			updateUI(func() { a.setStatus("snapshot.fail", err.Error()) })
+			updateUI(func() {
+				a.setStatus("snapshot.fail", err.Error())
+				a.toast(snapshotToastID, "snapshot.fail", err.Error())
+			})
 			return
 		}
 		store.Profiles = append(store.Profiles, p)
 		if err := saveProfiles(store); err != nil {
 			deleteProfileFile(p)
-			updateUI(func() { a.setStatus("snapshot.fail", err.Error()) })
+			updateUI(func() {
+				a.setStatus("snapshot.fail", err.Error())
+				a.toast(snapshotToastID, "snapshot.fail", err.Error())
+			})
 			return
 		}
 		updateUI(func() {
 			a.profiles = loadProfiles()
 			a.setStatus("snapshot.saved", name)
+			a.toast(snapshotToastID, "snapshot.saved", name)
 			a.refresh()
 		})
 	}()

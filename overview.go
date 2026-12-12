@@ -68,7 +68,7 @@ func (a *app) overviewPage() {
 			card(tr("overview.listeners"), func() {
 				ui.Row().Style(s.Gap(48)).Children(func() {
 					statBox(fmt.Sprint(a.cfg.SocksPort), tr("overview.socks"))
-					statBox(fmt.Sprint(a.cfg.Port), tr("overview.http"))
+					statBox(fmt.Sprint(a.cfg.MixedPort), tr("overview.mixed"))
 					statBox(a.cfg.ExternalController, tr("overview.api"))
 				})
 			})

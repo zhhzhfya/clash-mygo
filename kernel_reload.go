@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"strconv"
 	"strings"
@@ -30,12 +31,25 @@ func (a *app) kernelWriteYAML(fields map[string]string, localPatch map[string]an
 			return
 		}
 		updateUI(func() {
-			oldHTTPPort := a.cfg.Port
+			oldProxyPort := localProxyPort(a.cfg)
 			applyKernelPatchLocal(&a.cfg, localPatch)
+			// 端口/监听地址属于全局覆盖层：内核页改完后同步持久化，
+			// 之后切到任何订阅档案都会带上这组端口。
+			if a.listeners != nil && hasListenerPatch(localPatch) {
+				a.listeners = &listenerConfig{
+					MixedPort:   a.cfg.MixedPort,
+					SocksPort:   a.cfg.SocksPort,
+					HTTPPort:    a.cfg.Port,
+					BindAddress: a.cfg.BindAddress,
+				}
+				if err := saveListeners(*a.listeners); err != nil {
+					log.Printf("listeners: save after kernel edit: %v", err)
+				}
+			}
 			a.setStatus("kernel.reloaded")
-			// 改 HTTP 端口时同步系统代理：注册表仍指向旧端口会让系统代理失效。
-			if _, ok := localPatch["port"]; ok {
-				if err := a.syncSystemProxyPort(oldHTTPPort, a.cfg.Port); err != nil {
+			// 改混合端口时同步系统代理：注册表仍指向旧端口会让系统代理失效。
+			if _, ok := localPatch["mixed-port"]; ok {
+				if err := a.syncSystemProxyPort(oldProxyPort, localProxyPort(a.cfg)); err != nil {
 					a.setStatus("overview.systemProxy.fail", err.Error())
 				}
 			}

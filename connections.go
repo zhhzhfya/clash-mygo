@@ -312,6 +312,9 @@ func (a *app) closeConnection(conn connectionInfo) {
 	}, trf("conn.closed", connTitle(conn)))
 	// 本地记录到已关闭列表；下一轮刷新活动列表时它就不在了。
 	a.closedConnections = append([]connectionInfo{conn}, a.closedConnections...)
+	if len(a.closedConnections) > maxClosedConnections {
+		a.closedConnections = a.closedConnections[:maxClosedConnections]
+	}
 }
 
 // closeAllConnections 断开全部活动连接。
@@ -320,5 +323,8 @@ func (a *app) closeAllConnections() {
 		return cl.do("DELETE", "/connections", nil, nil, 5*time.Second)
 	}, tr("conn.closedAll"))
 	a.closedConnections = append(a.closedConnections, a.connections...)
+	if len(a.closedConnections) > maxClosedConnections {
+		a.closedConnections = a.closedConnections[len(a.closedConnections)-maxClosedConnections:]
+	}
 	a.connections = nil
 }

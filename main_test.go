@@ -65,8 +65,15 @@ func TestSoftBorderTheme(t *testing.T) {
 	if want := style.Hex("#fcfcfc"); got.Surface != want {
 		t.Errorf("light surface = %v, want %v", got.Surface, want)
 	}
+	// tooltip/toast 气泡：跟随界面明暗，浅色白底黑字（非 MyGo 默认反色）。
+	if want := style.Hex("#ffffff"); got.Inverse != want {
+		t.Errorf("light inverse = %v, want %v", got.Inverse, want)
+	}
+	if want := style.Hex("#232429"); got.InverseText != want {
+		t.Errorf("light inverseText = %v, want %v", got.InverseText, want)
+	}
 	if got.Background != base.Background || got.Text != base.Text || got.Dark != base.Dark {
-		t.Error("softBorderTheme changed fields other than Border and Surface")
+		t.Error("softBorderTheme changed unrelated fields")
 	}
 	if base.Border != style.Hex("#d9d9de") || base.Surface != style.Hex("#f4f4f5") {
 		t.Error("base theme mutated")
@@ -80,6 +87,13 @@ func TestSoftBorderTheme(t *testing.T) {
 	// 深色 Surface 不动，输入框在深色下仍是原来的深灰。
 	if dark.Surface != darkBase.Surface {
 		t.Errorf("dark surface changed: got %v, want %v", dark.Surface, darkBase.Surface)
+	}
+	// 深色气泡：深底浅字。
+	if want := style.Hex("#2b333b"); dark.Inverse != want {
+		t.Errorf("dark inverse = %v, want %v", dark.Inverse, want)
+	}
+	if want := style.Hex("#e8eaed"); dark.InverseText != want {
+		t.Errorf("dark inverseText = %v, want %v", dark.InverseText, want)
 	}
 	if !dark.Dark {
 		t.Error("dark theme lost Dark flag")
@@ -151,7 +165,7 @@ func TestSidebarCardPalette(t *testing.T) {
 
 // 小圆按钮常态背景：浅色统一 #fcfcfc；深色保持原样——
 // 有底的圆按钮仍是 SurfaceHover，原透明的角标按钮仍透明。
-// hover 背景：浅色统一淡灰 #f5f7f9；深色各自沿用原 hover 色。
+// hover 背景：浅色统一加深灰蓝 #e5eaf1（hover 反馈明显）；深色各自沿用原 hover 色。
 func TestSmallRoundButtonPalette(t *testing.T) {
 	wantRound := style.LightDark(style.Hex("#fcfcfc"), style.Palette.SurfaceHover)
 	if themeRoundButtonBg != wantRound {
@@ -161,11 +175,11 @@ func TestSmallRoundButtonPalette(t *testing.T) {
 	if themeGhostButtonBg != wantGhost {
 		t.Errorf("ghost button bg = %v, want %v", themeGhostButtonBg, wantGhost)
 	}
-	wantRoundHover := style.LightDark(style.Hex("#f5f7f9"), style.Palette.SurfacePressed)
+	wantRoundHover := style.LightDark(style.Hex("#e5eaf1"), style.Palette.SurfacePressed)
 	if themeRoundButtonHoverBg != wantRoundHover {
 		t.Errorf("round button hover bg = %v, want %v", themeRoundButtonHoverBg, wantRoundHover)
 	}
-	wantGhostHover := style.LightDark(style.Hex("#f5f7f9"), style.Palette.SurfaceHover)
+	wantGhostHover := style.LightDark(style.Hex("#e5eaf1"), style.Palette.SurfaceHover)
 	if themeGhostButtonHoverBg != wantGhostHover {
 		t.Errorf("ghost button hover bg = %v, want %v", themeGhostButtonHoverBg, wantGhostHover)
 	}
@@ -174,10 +188,15 @@ func TestSmallRoundButtonPalette(t *testing.T) {
 	if themeConnectionCardBg != wantConn {
 		t.Errorf("connections card bg = %v, want %v", themeConnectionCardBg, wantConn)
 	}
-	// 代理节点卡：常态 #f8f9fc/#d5d6d8，选中 #dae8f5/#0067c0。
-	wantNodeBg := style.LightDark(style.Hex("#f8f9fc"), style.Palette.Background)
+	// 代理节点卡：常态纯白 #ffffff/#d5d6d8，选中 #dae8f5/#0067c0。
+	wantNodeBg := style.LightDark(style.Hex("#ffffff"), style.Palette.Background)
 	if themeProxyNodeBg != wantNodeBg {
 		t.Errorf("proxy node bg = %v, want %v", themeProxyNodeBg, wantNodeBg)
+	}
+	// 整卡 hover 用淡灰 #f5f7f9，不能退回厚重的 SurfaceHover(#e9e9ec)。
+	wantNodeHoverBg := style.LightDark(style.Hex("#f5f7f9"), style.Palette.SurfaceHover)
+	if themeProxyNodeHoverBg != wantNodeHoverBg {
+		t.Errorf("proxy node hover bg = %v, want %v", themeProxyNodeHoverBg, wantNodeHoverBg)
 	}
 	wantNodeSelBg := style.LightDark(style.Hex("#dae8f5"), style.Palette.Accent.Alpha(0.10))
 	if themeProxyNodeSelectedBg != wantNodeSelBg {
@@ -190,6 +209,14 @@ func TestSmallRoundButtonPalette(t *testing.T) {
 	wantNodeSelBorder := style.LightDark(style.Hex("#0067c0"), style.Color{})
 	if themeProxyNodeSelBorder != wantNodeSelBorder {
 		t.Errorf("proxy node selected border = %v, want %v", themeProxyNodeSelBorder, wantNodeSelBorder)
+	}
+	// 代理组容器 #eef1f5（冷灰蓝）必须比纯白节点卡暗、且不污染全站 paleCard 令牌。
+	wantGroupBg := style.LightDark(style.Hex("#eef1f5"), style.Palette.Surface)
+	if got := proxyGroupBackground(); got != wantGroupBg {
+		t.Errorf("proxy group bg = %v, want %v", got, wantGroupBg)
+	}
+	if proxyGroupBackground() == paleCardBackground() {
+		t.Error("proxy group bg must differ from global pale card bg")
 	}
 }
 
@@ -1100,4 +1127,28 @@ func TestSidebarNavCardSelectedWhiteWithBlueBorder(t *testing.T) {
 	if !isBlue(atY(settingsNow, 1, int(settingsNow.Bounds.H)/2)) {
 		t.Errorf("bar should move to /settings after route switch")
 	}
+}
+
+// 保存按钮的 tooltip 文案走 trLive：语言切换后重新解析，不缓存旧文案。
+func TestSnapshotTipFollowsLanguage(t *testing.T) {
+	old := currentLang
+	currentLang = langSimplified
+	defer func() { currentLang = old }()
+
+	a := &app{revs: appRevs{bar: ui.NewSignal(uint64(0))}}
+	tip := a.trLive("win.saveSnapshot.tip")
+	if got := tip(); got != "点击另存快照，自动剔除超时节点" {
+		t.Errorf("chinese tip = %q", got)
+	}
+	currentLang = langEnglish
+	a.revs.bar.Set(a.revs.bar.Get() + 1)
+	if got := tip(); got != "Click to save a snapshot, timed-out nodes removed" {
+		t.Errorf("english tip = %q", got)
+	}
+}
+
+// 无窗口上下文（测试桩）时 toast 静默跳过，不 panic。
+func TestToastWithoutContext(t *testing.T) {
+	a := &app{}
+	a.toast(snapshotToastID, "snapshot.toast.start")
 }
