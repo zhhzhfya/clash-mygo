@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"log"
@@ -26,31 +26,31 @@ import (
 // 同一个 exe 兼作更新器：主程序下载解压后，用 --__update 参数启动自己的另一个副本，
 // 该副本只做文件替换，不初始化 UI / 不拉起 meow。
 const (
-	updateRepo    = "zhhzhfya/clash-mygo"
-	updateAPIBase = "https://api.github.com/repos/" + updateRepo
-	updateFlag    = "--__update"
+	updateRepo = "zhhzhfya/clash-mygo"
+	// 检查更新走 releases.atom，不再用 api.github.com：
+	// 匿名 API 限额 60 次/小时按出口 IP 计，用户走 Clash 共享节点时
+	// 该 IP 的额度常被别人耗尽，导致「检查更新」一直 HTTP 403。
+	// Atom 是公开网页，不消耗 API 配额，实测走同一系统代理稳定 200。
+	updateAtomURL      = "https://github.com/" + updateRepo + "/releases.atom"
+	updateDownloadBase = "https://github.com/" + updateRepo + "/releases/download/"
+	updateFlag         = "--__update"
 	// 18MB zip 走代理可能较慢，给足 5 分钟，避免误判为失败。
 	updateHTTPTimeout = 5 * time.Minute
 )
 
-// githubRelease 是 GitHub releases/latest 响应里我们关心的字段。
-type githubRelease struct {
-	TagName string `json:"tag_name"`
-	Assets  []struct {
-		Name               string `json:"name"`
-		BrowserDownloadURL string `json:"browser_download_url"`
-		URL                string `json:"url"` // API 端点，用于绕开 github.com 主站
-		Size               int64  `json:"size"`
-	} `json:"assets"`
+// atomFeed 只需要每个 entry 的标题（即 tag_name），资产列表不在 feed 里。
+type atomFeed struct {
+	Entries []struct {
+		Title string `xml:"title"`
+	} `xml:"entry"`
 }
 
 // updateInfo 是检查更新的结果。
 type updateInfo struct {
 	Version string
-	ZipURL  string // API asset 端点优先，退回 browser_download_url
+	ZipURL  string // release 直链：github.com/.../releases/download/<tag>/<asset>
 	SumURL  string
 	ZipName string
-	ZipSize int64
 }
 
 // parseVersion 把 "v0.0.5" / "0.0.5" 拆成数字段，无法解析返回 nil。
@@ -114,7 +114,7 @@ func compareVersion(a, b string) int {
 }
 
 // newUpdateClient 构造带超时、可跟随代理的 HTTP 客户端。
-// 用户环境的 github.com 主站握手失败但 api.github.com 可用，故全程走 API 端点。
+// 检查更新走 github.com 的 releases.atom，资产走 release 直链，均不消耗 GitHub API 配额。
 // 代理选择：HTTPS_PROXY 环境变量优先，其次 Windows 系统代理（Clash 的"系统代理"开关），
 // 两者都没有才直连。这样从开始菜单双击启动（没有环境变量）也能走用户已开好的 Clash。
 func newUpdateClient() *http.Client {
@@ -133,63 +133,92 @@ func newUpdateClient() *http.Client {
 }
 
 // checkUpdate 查询最新版本，有新版本返回 updateInfo 和 true。
+// 数据源是 releases.atom；资产直链按 tag + 平台拼出，完全不碰 api.github.com，
+// 因此不会再撞上匿名 API 60 次/小时的共享出口 IP 限流（HTTP 403）。
 func checkUpdate(current string) (updateInfo, bool, error) {
 	var info updateInfo
 	client := newUpdateClient()
-	req, err := http.NewRequest(http.MethodGet, updateAPIBase+"/releases/latest", nil)
+
+	// 系统代理（尤其 Clash 切节点/连接抖动）偶发 EOF，实测单次请求会随机失败。
+	// 网络错误与 5xx 重试最多 2 次；4xx 是明确拒绝，重试无意义。
+	var resp *http.Response
+	var err error
+	lastStatus := 0
+	for attempt := 0; attempt < 3; attempt++ {
+		var req *http.Request
+		req, err = http.NewRequest(http.MethodGet, updateAtomURL, nil)
+		if err != nil {
+			return info, false, err
+		}
+		req.Header.Set("Accept", "application/atom+xml")
+		req.Header.Set("User-Agent", "clash-mygo-updater")
+		resp, err = client.Do(req)
+		if err == nil && resp.StatusCode == http.StatusOK {
+			break
+		}
+		if resp != nil {
+			lastStatus = resp.StatusCode
+			resp.Body.Close()
+			resp = nil
+			if lastStatus >= 400 && lastStatus < 500 {
+				return info, false, fmt.Errorf("HTTP %d", lastStatus)
+			}
+		}
+		if attempt < 2 {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
 	if err != nil {
 		return info, false, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "clash-mygo-updater")
-	resp, err := client.Do(req)
-	if err != nil {
-		return info, false, err
+	if resp == nil {
+		if lastStatus != 0 {
+			return info, false, fmt.Errorf("HTTP %d", lastStatus)
+		}
+		return info, false, fmt.Errorf("update feed request failed")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return info, false, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	var rel githubRelease
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rel); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
 		return info, false, err
 	}
-	if compareVersion(rel.TagName, current) <= 0 {
-		return info, false, nil
-	}
-	info.Version = rel.TagName
+	return infoFromAtom(body, current)
+}
 
-	// 找 windows_amd64 zip 和 checksums.txt。
-	suffix := "_" + runtime.GOOS + "_" + runtime.GOARCH + ".zip"
-	for _, asset := range rel.Assets {
-		if strings.HasSuffix(asset.Name, suffix) {
-			info.ZipName = asset.Name
-			info.ZipSize = asset.Size
-			// 优先 API 端点（走 api.github.com），退回浏览器直链。
-			info.ZipURL = asset.URL
-			if info.ZipURL == "" {
-				info.ZipURL = asset.BrowserDownloadURL
-			}
-		}
-		if asset.Name == "checksums.txt" {
-			info.SumURL = asset.URL
-			if info.SumURL == "" {
-				info.SumURL = asset.BrowserDownloadURL
-			}
-		}
+// infoFromAtom 从 releases.atom 里取第一个 entry 的标题作为最新 tag，
+// 再按 tag + 当前平台拼出 zip 与 checksums.txt 的 release 直链。
+// 拆成纯函数便于用固定 XML 做回归测试。
+func infoFromAtom(data []byte, current string) (updateInfo, bool, error) {
+	var info updateInfo
+	var feed atomFeed
+	if err := xml.Unmarshal(data, &feed); err != nil {
+		return info, false, err
 	}
-	if info.ZipURL == "" || info.SumURL == "" {
-		return info, false, fmt.Errorf("release assets missing (zip or checksums)")
+	for _, entry := range feed.Entries {
+		tag := strings.TrimSpace(entry.Title)
+		if tag == "" {
+			continue
+		}
+		if compareVersion(tag, current) <= 0 {
+			return info, false, nil
+		}
+		info.Version = tag
+		ver := strings.TrimPrefix(tag, "v")
+		info.ZipName = fmt.Sprintf("clash-mygo_%s_%s_%s.zip", ver, runtime.GOOS, runtime.GOARCH)
+		base := updateDownloadBase + tag + "/"
+		info.ZipURL = base + info.ZipName
+		info.SumURL = base + "checksums.txt"
+		return info, true, nil
 	}
-	return info, true, nil
+	return info, false, fmt.Errorf("no release entry in atom feed")
 }
 
 // downloadProgress 在下载过程中周期性回调：done/total 为字节数，speed 为每秒字节数。
 // total 为 -1 表示服务器没给 Content-Length。
 type downloadProgress func(done, total int64, speed float64)
 
-// downloadAsset 下载一个 release asset。API 端点需要 Accept: application/octet-stream。
-// 改为流式读取并每 100ms 回调一次进度，避免 20MB 的 zip 下载时界面毫无反馈。
+// downloadAsset 下载一个 release 资产（github.com 的 releases/download 直链，会 302 到资产 CDN）。
+// 流式读取并每 100ms 回调一次进度，避免 20MB 的 zip 下载时界面毫无反馈。
 func downloadAsset(client *http.Client, url string, onProgress downloadProgress) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {

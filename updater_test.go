@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,6 +63,52 @@ func TestCompareVersion(t *testing.T) {
 		if got := compareVersion(c.a, c.b); got != c.want {
 			t.Errorf("compareVersion(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
 		}
+	}
+}
+
+func TestInfoFromAtom(t *testing.T) {
+	// 真实 releases.atom 的精简结构：只保留 entry/title，其余字段不影响解析。
+	const atomXML = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Release notes from clash-mygo</title>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v0.0.32</id>
+    <title>v0.0.32</title>
+    <link rel="alternate" type="text/html" href="https://github.com/zhhzhfya/clash-mygo/releases/tag/v0.0.32"/>
+    <updated>2026-12-13T06:41:53Z</updated>
+  </entry>
+  <entry><title>v0.0.31</title></entry>
+</feed>`
+
+	info, has, err := infoFromAtom([]byte(atomXML), "v0.0.31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has {
+		t.Fatal("expected newer release from atom feed")
+	}
+	if info.Version != "v0.0.32" {
+		t.Errorf("version = %q, want v0.0.32", info.Version)
+	}
+	wantZip := "clash-mygo_0.0.32_" + runtime.GOOS + "_" + runtime.GOARCH + ".zip"
+	if info.ZipName != wantZip {
+		t.Errorf("zip name = %q, want %q", info.ZipName, wantZip)
+	}
+	wantBase := "https://github.com/zhhzhfya/clash-mygo/releases/download/v0.0.32/"
+	if info.ZipURL != wantBase+wantZip {
+		t.Errorf("zip url = %q, want %q", info.ZipURL, wantBase+wantZip)
+	}
+	if info.SumURL != wantBase+"checksums.txt" {
+		t.Errorf("sum url = %q, want %q", info.SumURL, wantBase+"checksums.txt")
+	}
+
+	// 当前版本已是最新：不应报更新。
+	if _, has, err := infoFromAtom([]byte(atomXML), "v0.0.32"); err != nil || has {
+		t.Errorf("same version: has=%v err=%v, want false/nil", has, err)
+	}
+	// feed 里没有 release entry：应报错而不是返回空链接。
+	if _, _, err := infoFromAtom([]byte(`<feed xmlns="http://www.w3.org/2005/Atom"></feed>`), "v0.0.1"); err == nil {
+		t.Error("empty atom feed should error")
 	}
 }
 
