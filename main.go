@@ -711,17 +711,62 @@ func (a *app) titleBar() {
 		// 排序控件只在代理页显示。路由会变化，用 router 的 Path 作为信号驱动 ui.Show。
 		onProxy := func() bool { return a.router.Path() == "/proxy" }
 		ui.Show(onProxy, func() {
-			// “保存 + Switch + 超时”：保存按钮把当前配置剔超时节点后另存为本地快照。
+			// “保存 + 超时开关”：保存按钮把当前配置剔超时节点后另存为本地快照。
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				roundBtn(tr("win.saveSnapshot"), iconSave, func() { a.saveSnapshot() }, "win.saveSnapshot.tip")
 				showSig := a.showTimeoutSignal()
-				ui.Switch(showSig, tr("win.timeoutFilter")).Style(style.FontSize(12),
-					style.TextColor(style.Palette.TextMuted), style.Cursor(style.CursorPointer)).
-					OnChange(func() {
+				// 完全复刻分段按钮的两层结构：外层 track 画 1 物理像素大框，
+				// 内层 ToggleBase 作为「段按钮」，二者之间留 t.Space(0.5)=2px
+				// 空隙（露出 track 底色），和右侧分段按钮观感一致。
+				// checked 态内层凸起白底 + 阴影 + 1px 段框；unchecked 恒为深灰底
+				// （常态与 hover 同色），用颜色明确表示「没选中」。
+				t := ui.Current().Theme()
+				segRadius := max(t.Radius-t.Space(0.5), 0)
+				track := ui.Row().Style(
+					style.Align(style.Stretch),
+					style.Padding(t.Space(0.5)),
+					style.Radius(t.Radius),
+					style.Background(segmentTrackBg),
+				)
+				track.Draw(func(p *ui.Painter, r ui.Rect) {
+					scale := p.Scale()
+					if scale <= 0 {
+						return
+					}
+					p.Border(r, segmentCheckedLine, float32(1)/scale, t.Radius)
+				})
+				track.Children(func() {
+					toggle := ui.ToggleBase(showSig).Label(tr("win.timeoutFilter"))
+					toggle.Style(
+						style.Padding(t.Space(1), t.Space(3)),
+						style.Radius(segRadius),
+						style.Background(style.Palette.SurfaceHover),
+						style.TextColor(segmentIdleText),
+						style.Cursor(style.CursorPointer),
+						style.Checked(style.Background(segmentCheckedBg), style.TextColor(segmentCheckedText),
+							style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: segmentCheckedShadow})),
+						style.FontSize(12),
+					)
+					// 选中段的 1 物理像素边框：读信号动态判断，切换后重画。
+					toggle.Draw(func(p *ui.Painter, r ui.Rect) {
+						if !showSig.Get() {
+							return
+						}
+						scale := p.Scale()
+						if scale <= 0 {
+							return
+						}
+						p.Border(r, segmentCheckedBtnLine, float32(1)/scale, segRadius)
+					})
+					ui.Watch(func() bool { return showSig.Get() }, func(_, _ bool) { toggle.Repaint() })
+					toggle.Children(func() {
+						ui.Text(func() string { return tr("win.timeoutFilter") }).Style(style.SingleLine(true))
+					}).OnChange(func() {
 						a.hideTimeout = !showSig.Peek()
 						// 只改各组的列表信号，卡片和输入框都不重建。
 						a.refreshAllGroupItems()
 					})
+				})
 			})
 			// “超时”和“排序”之间的细竖线分隔符。
 			ui.Row().Style(style.Padding(0, 8), style.Align(style.Center)).Children(func() {
@@ -759,10 +804,8 @@ func (a *app) titleBar() {
 			roundBtn(tr("win.testAllDownload"), iconDownload, func() { a.testAllDownloadSpeeds() }, "")
 			ui.Box().Style(style.Width(10))
 		})
-		// 太阳按钮：在深色/浅色主题间切换；右侧 GitHub 按钮打开项目主页。
-		roundBtn(tr("win.theme"), iconSun, func() { a.toggleTheme() }, "")
-		ui.Box().Style(style.Width(10))
-		roundBtn(tr("win.github"), iconGitHub, func() { _ = openExternalURL(githubURL) }, "")
+		// 主题切换的小太阳与 GitHub 按钮都已从标题栏移除：
+		// 太阳直接删掉，GitHub 移到设置页“应用版本”行。
 		ui.Box().Style(style.Width(8))
 
 		// 窗口按钮：平时透明，悬停时最小化/最大化变灰、关闭变红。

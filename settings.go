@@ -104,10 +104,16 @@ func (a *app) settingsPage() {
 						})
 					})
 				})
-				// 应用版本：右侧只读显示版本号。
+				// 应用版本：右侧显示版本号 + GitHub 按钮（从标题栏移来）。
 				ui.Row().Style(s.Height(rowHeight), s.BorderColor(s.Palette.Border), s.Padding(0, 16), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 					ui.Text(tr("settings.version")).Style(s.Grow(1), s.FontSize(13))
 					ui.Text(Version).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(13))
+					ui.Box().Style(s.Width(8))
+					ui.ButtonBase().Label(tr("win.github")).Style(s.Width(28), s.Height(28), s.Align(s.Center),
+						s.Justify(s.Center), s.Radius(999), s.Cursor(s.CursorPointer),
+						s.Background(themeRoundButtonBg), s.Hover(s.Background(themeRoundButtonHoverBg))).Children(func() {
+						ui.Icon(iconGitHub).Style(s.FontSize(13), s.TextColor(s.Palette.Text))
+					}).OnClick(func() { _ = openExternalURL(githubURL) })
 				})
 			})
 			// 退出应用：走 App.Quit，退出时的清理（系统代理、托盘）由 OnWillQuit 处理。

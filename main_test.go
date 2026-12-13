@@ -814,7 +814,7 @@ func TestTimeoutFilterToggle(t *testing.T) {
 	}
 }
 
-// 标题栏 GitHub 按钮应调用系统浏览器打开项目主页。
+// 设置页“应用版本”行的 GitHub 按钮应调用系统浏览器打开项目主页。
 func TestGitHubButton(t *testing.T) {
 	old := currentLang
 	currentLang = langSimplified
@@ -829,7 +829,7 @@ func TestGitHubButton(t *testing.T) {
 	}
 
 	a := &app{
-		router:       ui.NewRouter("/overview"),
+		router:       ui.NewRouter("/settings"),
 		sidebarWidth: 250,
 		language:     languageOptions[0],
 	}
